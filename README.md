@@ -12,7 +12,7 @@ Term project วิชา Applied Deep Learning. งานนี้ทดสอ�
 | VaR 95% | GARCH ผ่าน Kupiec/Christoffersen; แบบจำลองเชิงลึกถูกละเมิด 7.5–8.3% |
 | การปรับพอร์ต | ทุก overlay ได้ CAGR สุทธิต่ำกว่าพอร์ตอ้างอิง (12.30%) หลังหักต้นทุน 10 bps |
 
-รันด้วย commit `892dcc7` (tag `formal_v1`) และ snapshot ข้อมูล `FILES_20261118T215048Z` ผลลัพธ์ทั้งหมดอยู่นอก Git บน Google Drive
+รันด้วย commit `892dcc7` และ snapshot ข้อมูล `FILES_20261118T215048Z` ผลลัพธ์ทั้งหมดอยู่นอก Git บน Google Drive
 
 ## โครงสร้าง repository
 ```

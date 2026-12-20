@@ -19,7 +19,7 @@ Explanations, docs and report text are in Thai; code, identifiers and comments a
 1. Target y_t = sample SD (ddof=1) of portfolio returns t+1..t+5 × √252. Only one Y.
 2. Every deep model runs as Model A (no VIX) and Model B (A + VIX features); nothing else may differ.
 3. Chronological splits with ≥5-day purge/embargo; scalers fit on the training fold only; never random K-fold.
-4. Never tune, choose thresholds, or change rules using test data. The test set is opened once (`TEST_OPENED.json`).
+4. Never tune, choose thresholds, or change rules using test data. The test set is opened once (`TEST_OPENED.json`). formal_v1 code = commit 892dcc7.
 5. Never report numbers that were not produced by a run in this repo; cite the run name and commit.
 6. `formal_v1` results are frozen: do not retrain, re-threshold or alter the backtest to change them.
 7. Keep large files out of Git (`data/`, `runs/`, `*.pt`, `*.parquet`).
