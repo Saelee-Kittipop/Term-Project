@@ -1,69 +1,63 @@
-# การพยากรณ์ความผันผวนพอร์ต ETF ด้วย LSTM และ Transformer: ประโยชน์ของข้อมูล VIX
+# คุณค่าส่วนเพิ่มของ VIX ต่อการพยากรณ์ความผันผวนพอร์ต ETF ด้วย LSTM และ Transformer
 
-Repository สำหรับ term project วิชา Applied Deep Learning and Neural Networks ดำเนินการตามร่างรายงาน
-`portfolio_volatility_research_th_2008_core60.docx` (ฉบับปรับปรุง 2) ซึ่งเป็น specification หลัก
+Term project วิชา Applied Deep Learning. งานนี้ทดสอบว่า VIX ช่วยพยากรณ์ความผันผวน 5 วันข้างหน้าของพอร์ต ACWI/SHY/XLK/XLV/GLD (40/20/20/15/5) หรือไม่ เทียบกับ HV20, EWMA และ GARCH(1,1) จากนั้นนำค่าพยากรณ์ไปใช้กับ VaR สัญญาณเตือน และการปรับพอร์ตหลังหักต้นทุน
 
-Notebook ตรึง commit โค้ด `b9aaeb1cf45b6d0a94d83bcb96415d70a065b08d` ไว้ภายใน
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Saelee-Kittipop/term-project/blob/main/notebooks/colab_run.ipynb)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Saelee-Kittipop/Term-Project/blob/research-pipeline/notebooks/colab_run.ipynb)
-
-## สถานะ
-- โค้ดครบทุกขั้นตอน: ข้อมูล → target/split/scaler → HV20/EWMA/GARCH → LSTM/Transformer 48 runs → freeze → test → backtest → กราฟ → handover
-- ชุดทดสอบความถูกต้อง (`tests/`) ผ่านทั้งหมด และได้รันทุกขั้นแบบครบวงจรด้วย **ข้อมูลสังเคราะห์** เพื่อตรวจ code path แล้ว
-- **ยังไม่มีผลการทดลองจากข้อมูลจริง** ต้องรันบน Colab (ข้อมูล Yahoo/Cboe/French ดาวน์โหลดใน Colab) ดู [`docs/COLAB_RUN_TH.md`](docs/COLAB_RUN_TH.md)
-
-## Protocol โดยย่อ
-| หัวข้อ | ค่า |
+## ผลหลัก (formal_v1, ชุดทดสอบ 2020–2025)
+| ประเด็น | ผล |
 |---|---|
-| สินทรัพย์ | ACWI, SHY, XLK, XLV, GLD |
-| น้ำหนักอ้างอิง / Alert | 40/20/20/15/5 และ 20/60/10/7.5/2.5 |
-| ข้อมูล | เริ่มจากวันแรกที่มีราคาจริงครบ 5 ETF ในปี 2008, 60 ผลตอบแทนแรกเป็น lookback |
-| Split (วัน origin) | train ถึง 2017, validation 2018–2019, test 2020–2025, purge target ที่คร่อมขอบ |
-| Target | sample SD (ddof=1) ของ r_ref วัน t+1..t+5 × √252 |
-| Input | R: 60×5 ETF returns; RV: 60×6 (+ VIX level lag 1 วันทำการ) |
-| โมเดล | LSTM, Transformer encoder × {R, RV}; baselines HV20, EWMA(0.94), GARCH(1,1) |
-| การฝึก | log-vol MSE, Adam, batch 32, ≤100 epochs, patience 10, grid lr×dropout, seeds 11/22/33 = 48 runs, ensemble 3 seeds |
-| Alerts | τ = P90 ของ training targets; cutoff = max F1 บน validation |
-| Backtest | signal t → trade t+1, rebalance รายวัน, ต้นทุน 10 bps (5/20 sensitivity), self-financing |
+| ความแม่นยำ | LSTM ดีที่สุดเมื่อวัดด้วย log-RMSE (0.475 เทียบกับ GARCH 0.510) แต่ GARCH ดีที่สุดเมื่อวัดด้วย QLIKE |
+| คุณค่าของ VIX | ไม่มีนัยสำคัญ: LSTM B−A log-SE = −0.003, 95% CI [−0.026, 0.020] |
+| VaR 95% | GARCH ผ่าน Kupiec/Christoffersen; แบบจำลองเชิงลึกถูกละเมิด 7.5–8.3% |
+| การปรับพอร์ต | ทุก overlay ได้ CAGR สุทธิต่ำกว่าพอร์ตอ้างอิง (12.30%) หลังหักต้นทุน 10 bps |
 
-รายละเอียดและตำแหน่งในโค้ด: [`docs/PROTOCOL_TH.md`](docs/PROTOCOL_TH.md) · การตรวจงานวิจัย/repository ที่อ้างอิง: [`docs/SOURCES_AUDIT_TH.md`](docs/SOURCES_AUDIT_TH.md)
+รันด้วย commit `892dcc7` (tag `formal_v1`) และ snapshot ข้อมูล `FILES_20261118T215048Z` ผลลัพธ์ทั้งหมดอยู่นอก Git บน Google Drive
 
-## โครงสร้าง
+## โครงสร้าง repository
 ```
-configs/protocol.yaml       protocol ที่ล็อกไว้ (smoke.yaml, synthetic_e2e.yaml = overrides สำหรับตรวจโค้ด)
-src/volvix/data/            download (raw snapshot + hash), clean (ปฏิทิน, exclusion log), dataset (target, split, scaler)
-src/volvix/baselines.py     HV20, EWMA, GARCH
-src/volvix/models.py        LSTM, Transformer
-src/volvix/training.py      grid 48 runs, checkpoint/resume, selection, ensemble
-src/volvix/evaluation.py    metrics, cutoffs, bootstrap, (เสริม) DM/VaR
-src/volvix/backtest.py      การบัญชีพอร์ตและต้นทุน
-src/volvix/plotting.py      PNG/SVG + CSV ต้นทาง + figure manifest
-src/volvix/reporting.py     รายงานคุณภาพข้อมูลและ handover ภาษาไทย
-src/volvix/pipeline.py      stages + freeze/test guards
-scripts/run_pipeline.py     CLI
-scripts/mirror_to_sheets.py mirror ตารางสรุปไป Google Sheets
-scripts/make_bundle.py      รวมผลขนาดเล็กเป็น zip
-notebooks/colab_run.ipynb   Colab runner (ตรึง commit)
-tests/                      correctness tests
+README.md                 ไฟล์นี้
+CLAUDE.md                 กติกาและคำสั่งสำหรับแก้ไข repo ด้วย Claude Code
+configs/                  protocol.yaml (ล็อกแล้ว) + overrides สำหรับ smoke/synthetic/yfinance
+src/volvix/               โค้ดวิจัยทั้งหมด (1 ไฟล์ต่อ 1 ขั้นตอน)
+  data/                     ดาวน์โหลด → snapshot + hash → ทำความสะอาด → target/split/scaler
+  baselines.py              HV20, EWMA, GARCH
+  models.py, training.py    LSTM, Transformer, grid, checkpoint, ensemble
+  evaluation.py             metrics, DM, bootstrap, VaR, cutoffs
+  backtest.py               การบัญชีพอร์ตและต้นทุน
+  plotting.py, reporting.py กราฟ และรายงานภาษาไทยอัตโนมัติ
+  pipeline.py               ลำดับขั้นตอน + การล็อก freeze/test
+scripts/                  คำสั่งที่รันได้: run_pipeline, download_data, post_hoc_analysis,
+                          stationarity_tests, make_bundle, mirror_to_sheets
+notebooks/colab_run.ipynb Colab runner (ตรึง commit โค้ด)
+tests/                    correctness tests (รันใน GitHub Actions)
+docs/
+  PROTOCOL_TH.md            protocol ทีละข้อ ↔ ตำแหน่งในโค้ด + การตรวจแหล่งอ้างอิง
+  GUIDE_TH.md               วิธีรันบน Colab, การส่งต่อผล, การทำรายงาน/สไลด์
+reports/
+  thesis/                   ต้นฉบับเล่มวิจัย 5 บท (content/*.txt → build_docx.js → .docx)
+  slides_formal_v1/         ตัวสร้างรายงานและสไลด์ formal_v1
+tools/build_notebook.py   สร้าง notebook ใหม่จาก template
 ```
 
-## รันในเครื่อง (ตรวจโค้ดด้วยข้อมูลสังเคราะห์)
+## คำสั่งที่ใช้บ่อย
 ```bash
 pip install -r requirements.txt
-python -m pytest -q
-python scripts/run_pipeline.py --root /tmp/vx --run-name synth --override configs/synthetic_e2e.yaml --snapshot synthetic --stages all
+python -m pytest -q                                   # ตรวจความถูกต้องของโค้ด
+python scripts/run_pipeline.py --root /tmp/vx --run-name synth \
+  --override configs/synthetic_e2e.yaml --snapshot synthetic --stages all   # ทดสอบครบวงจรด้วยข้อมูลสังเคราะห์
+python -I scripts/stationarity_tests.py <runs/formal_v1/figures/data/F01_data_overview.csv> out.csv
 ```
-ผลจาก `synthetic` ไม่ใช่ผลวิจัย (กราฟมีลายน้ำ SYNTHETIC และ manifest ระบุ `snapshot_synthetic: true`)
+สร้างเล่มวิจัย (.docx): ดู `reports/thesis/` — แก้ข้อความใน `content/*.txt` แล้วรัน `node build_docx.js out.docx`
+(กราฟสร้างด้วย `python make_figures.py <figures/data> figs` จากชุดผลลัพธ์ formal_v1)
 
-## โฟลเดอร์ผลลัพธ์ (บน Google Drive)
+## โฟลเดอร์ผลลัพธ์บน Google Drive
 ```
 vix_term_project/
-  data/raw/<snapshot_id>/          ไฟล์ดิบ + snapshot_metadata.json (sha256, วันดาวน์โหลด, เวอร์ชันแพ็กเกจ)
-  runs/<run_name>/
-    config_frozen.yaml  run_manifest.json  environment/
-    processed/  dataset/  scalers/  baselines/  training/<run_id>/
-    frozen/freeze.json  validation/  test/  backtest/  figures/  reports/
+  input_files/                     ไฟล์ Yahoo/Cboe/French ที่ดาวน์โหลดผ่าน browser
+  data/raw/<snapshot_id>/          snapshot + sha256
+  runs/<run_name>/                 config_frozen.yaml, run_manifest.json, training/, frozen/, test/, backtest/, figures/, reports/
 ```
 
 ## การใช้ Generative AI
-โค้ดและเอกสารใน repository นี้จัดทำโดยใช้ Claude (Anthropic) ช่วยเขียนตาม protocol ในร่างรายงาน ผู้จัดทำต้องตรวจโค้ด รันการทดลอง และรับผิดชอบความถูกต้องของผลและข้อสรุปเอง
+โค้ดและเอกสารจัดทำโดยใช้ Claude (Anthropic) ช่วยเขียนตาม protocol ผู้จัดทำตรวจโค้ด รันการทดลอง และรับผิดชอบผลและข้อสรุปเอง

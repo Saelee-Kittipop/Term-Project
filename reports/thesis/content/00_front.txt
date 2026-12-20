@@ -1,0 +1,49 @@
+@TITLE_TH: คุณค่าส่วนเพิ่มของดัชนี VIX ต่อการพยากรณ์ความผันผวนของพอร์ตการลงทุนหลายสินทรัพย์ด้วยการเรียนรู้เชิงลึก: การเปรียบเทียบ LSTM และ Transformer กับแบบจำลองเศรษฐมิติ และการประยุกต์ใช้ในการบริหารความเสี่ยง
+@TITLE_EN: The Incremental Value of the VIX for Forecasting Multi-Asset Portfolio Volatility with Deep Learning: LSTM and Transformer versus Econometric Benchmarks, with Applications to Risk Management
+@AUTHOR: [ชื่อ–นามสกุลผู้วิจัย]
+@DEGREE: รายงานวิจัยนี้เป็นส่วนหนึ่งของการศึกษารายวิชา [ชื่อรายวิชา Applied Deep Learning]
+@FACULTY: [คณะ / มหาวิทยาลัย]
+@YEAR: ปีการศึกษา 2569
+
+#ABSTRACT_TH
+งานวิจัยนี้ประเมินว่าดัชนีความผันผวน VIX ของ Cboe ช่วยเพิ่มความแม่นยำในการพยากรณ์ความผันผวนของพอร์ตการลงทุนหลายสินทรัพย์ได้จริงหรือไม่ เมื่อใช้แบบจำลองการเรียนรู้เชิงลึก LSTM และ Transformer และเปรียบเทียบกับแบบจำลองมาตรฐาน ได้แก่ ความผันผวนในอดีต 20 วัน (HV20) EWMA และ GARCH(1,1) ตัวแปรตามมีเพียงตัวเดียว คือส่วนเบี่ยงเบนมาตรฐานตัวอย่างของผลตอบแทนรายวันของพอร์ตในอีก 5 วันทำการข้างหน้า (t+1 ถึง t+5) ปรับเป็นรายปี พอร์ตอ้างอิงประกอบด้วย ETF 5 ตัว คือ ACWI, SHY, XLK, XLV และ GLD ในสัดส่วน 40/20/20/15/5 ใช้ข้อมูลรายวันตั้งแต่ 28 มีนาคม 2551 (ค.ศ. 2008) ถึง 31 ธันวาคม 2568 (ค.ศ. 2025)
+การทดลองใช้การออกแบบแบบตัดส่วน (Ablation) โดยแบบจำลอง A ใช้เพียงผลตอบแทนในอดีต และแบบจำลอง B ใช้ข้อมูลชุดเดียวกันเพิ่ม log VIX ที่ล่าช้า 1 วัน ข้อมูลแบ่งตามเวลาเป็นชุดฝึก (2551–2560) ชุดตรวจสอบ (2561–2562) และชุดทดสอบ (2563–2568) โดยมีช่องว่างกันการรั่วไหล (Purge) 5 วันที่รอยต่อทุกช่วง ไฮเปอร์พารามิเตอร์ เกณฑ์เตือนภัย และกติกาการลงทุนถูกกำหนดก่อนเปิดชุดทดสอบเพียงครั้งเดียว การประเมินผลแบ่งเป็นสามชั้น คือ ความแม่นยำของการพยากรณ์ คุณภาพของการวัดความเสี่ยงและสัญญาณเตือน และมูลค่าทางเศรษฐกิจสุทธิจากต้นทุนธุรกรรม
+ผลการศึกษาพบว่า LSTM มีค่า log-RMSE ต่ำที่สุด (0.475 เทียบกับ 0.510 ของ GARCH, p ของการทดสอบ Diebold–Mariano = 0.006) แต่ภายใต้ฟังก์ชันความสูญเสีย QLIKE ซึ่งทนทานต่อตัวแทนความผันผวนที่มีสัญญาณรบกวน GARCH ดีที่สุด การเพิ่ม VIX ไม่ช่วยอย่างมีนัยสำคัญ (ผลต่าง log-SE ของ LSTM = −0.003, ช่วงความเชื่อมั่น 95% [−0.026, 0.020]) แบบจำลองเชิงลึกพยากรณ์ต่ำกว่าจริงราว 1 จุดร้อยละ ทำให้ VaR 95% รายวันถูกละเมิด 7.5–8.3% เทียบกับระดับเป้าหมาย 5% ในขณะที่ GARCH ผ่านการทดสอบของ Kupiec และ Christoffersen สัญญาณเตือนจากแบบจำลองเชิงลึกมีความแม่นยำ (Precision) สูงกว่า แต่พลาดสัปดาห์ความเสี่ยงสูงมากกว่า และกลยุทธ์ปรับพอร์ตตามสัญญาณทุกแบบให้อัตราผลตอบแทนทบต้นต่ำกว่าพอร์ตอ้างอิง (12.30% ต่อปี) หลังหักต้นทุน 10 bps ผลลัพธ์เหล่านี้สอดคล้องกับงานที่พบว่า implied volatility มีข้อมูลส่วนเพิ่มจำกัดเมื่อเทียบกับแบบจำลองที่ใช้ข้อมูลในอดีต และชี้ว่าความแม่นยำทางสถิติไม่ได้แปลงเป็นมูลค่าทางเศรษฐกิจโดยอัตโนมัติ
+คำสำคัญ: ความผันผวนที่เกิดขึ้นจริง, ดัชนี VIX, LSTM, Transformer, GARCH, Value-at-Risk, การบริหารความผันผวนของพอร์ต
+
+#ABSTRACT_EN
+This study asks whether the Cboe VIX adds incremental value when forecasting the volatility of a multi-asset ETF portfolio with deep learning. LSTM and Transformer models are benchmarked against 20-day historical volatility (HV20), EWMA and GARCH(1,1). The single target is the annualized sample standard deviation of daily portfolio returns over the next five trading days (t+1 to t+5). The reference portfolio holds ACWI, SHY, XLK, XLV and GLD at 40/20/20/15/5, observed daily from 28 March 2008 to 31 December 2025.
+Every deep learning model is run in two controlled variants: Model A uses past portfolio returns only, and Model B adds the one-day-lagged log VIX. Data are split chronologically into training (2008–2017), validation (2018–2019) and test (2020–2025) sets, with a five-day purge at every boundary. Hyperparameters, alert thresholds and investment rules were fixed before the test set was opened once. Evaluation has three layers: forecast accuracy, risk measurement and alert quality, and economic value net of transaction costs.
+The LSTM attains the lowest log-RMSE (0.475 vs 0.510 for GARCH; Diebold–Mariano p = 0.006), but under QLIKE, the loss that is robust to noisy volatility proxies, GARCH is best. Adding the VIX does not help significantly (LSTM log-SE difference −0.003, 95% CI [−0.026, 0.020]). Deep models under-forecast by about one percentage point, so their one-day 95% VaR is breached on 7.5–8.3% of days against a 5% target, whereas GARCH passes the Kupiec and Christoffersen tests. Deep-learning alerts are more precise but miss more high-volatility weeks, and every alert-driven overlay earns a lower net CAGR than the reference portfolio (12.30%) after 10 bps costs. The results are consistent with evidence that implied volatility carries limited incremental information beyond model-based forecasts, and show that statistical accuracy does not automatically translate into economic value.
+Keywords: realized volatility, VIX, LSTM, Transformer, GARCH, Value-at-Risk, volatility-managed portfolios
+
+#ACK
+[ร่าง — แก้ไขตามจริง] ผู้วิจัยขอขอบพระคุณ [ชื่ออาจารย์ผู้สอน/ที่ปรึกษา] ที่ให้คำแนะนำและข้อวิจารณ์อันเป็นประโยชน์ต่อการปรับกรอบงานวิจัย โดยเฉพาะประเด็นการกำหนดตัวแปรตาม การแยกตัวชี้วัดของการพยากรณ์ออกจากตัวชี้วัดของสัญญาณเตือน และการกำหนดต้นทุนธุรกรรมให้สมจริง
+ขอขอบคุณผู้ให้บริการข้อมูลสาธารณะ ได้แก่ Cboe Global Markets (ดัชนี VIX), Yahoo Finance (ราคา ETF) และ Kenneth R. French Data Library (อัตราผลตอบแทนปราศจากความเสี่ยง) ที่ทำให้งานวิจัยนี้ทำซ้ำได้
+
+#ABBR
+| คำย่อ / สัญลักษณ์ | ความหมาย |
+| Y, yₜ | ตัวแปรตาม: ความผันผวนที่เกิดขึ้นจริงของพอร์ตในอีก 5 วันทำการ (t+1…t+5) ปรับเป็นรายปี |
+| Ŷ, ŷₜ | ค่าพยากรณ์ของ Y ที่สร้าง ณ สิ้นวัน t |
+| VIX | Cboe Volatility Index: ความผันผวนแฝงของดัชนี S&P 500 ช่วง 30 วันปฏิทินข้างหน้า |
+| HV20 | Historical Volatility: ส่วนเบี่ยงเบนมาตรฐานของผลตอบแทน 20 วันทำการย้อนหลัง |
+| EWMA | Exponentially Weighted Moving Average (λ = 0.94 แบบ RiskMetrics) |
+| GARCH(1,1) | Generalized Autoregressive Conditional Heteroskedasticity อันดับ (1,1) |
+| HAR / HAR-IV | Heterogeneous Autoregressive model / HAR ที่เพิ่ม implied volatility |
+| LSTM | Long Short-Term Memory network |
+| Model A / Model B | แบบจำลองไม่มี VIX / แบบจำลองเพิ่ม VIX (ข้อมูลอื่นเหมือนกันทุกประการ) |
+| L_R, L_RV, T_R, T_RV | LSTM–A, LSTM–B, Transformer–A, Transformer–B |
+| RMSE, MAE | รากที่สองของค่าเฉลี่ยความคลาดเคลื่อนกำลังสอง, ค่าเฉลี่ยความคลาดเคลื่อนสัมบูรณ์ |
+| log-RMSE | RMSE ที่คำนวณบน log ของความผันผวน (ตัวชี้วัดหลักของ formal_v1) |
+| QLIKE | Quasi-likelihood loss ซึ่งทนทานต่อสัญญาณรบกวนของตัวแทนความผันผวน |
+| DM | Diebold–Mariano test พร้อมการปรับ Harvey–Leybourne–Newbold |
+| VaR | Value-at-Risk ที่ระดับความเชื่อมั่น 95% และ 99% |
+| POF, CC | Kupiec proportion-of-failures test, Christoffersen conditional coverage test |
+| TP, FP, FN, TN | จำนวนสัญญาณเตือนถูก, เตือนผิด, พลาดเตือน, ไม่เตือนถูก |
+| AP, PR-AUC | Average precision: พื้นที่ใต้กราฟ Precision–Recall |
+| τ (tau) | เกณฑ์สัปดาห์ความเสี่ยงสูง = เปอร์เซ็นไทล์ที่ 90 ของ Y ในชุดฝึก = 20.66% |
+| c | จุดตัดของสัญญาณเตือน: เตือนเมื่อ Ŷ > c (เลือกจากชุดตรวจสอบ) |
+| bps | basis points; 1 bps = 0.01% |
+| CAGR, MaxDD | อัตราผลตอบแทนทบต้นต่อปี, การลดลงสูงสุดจากจุดสูงสุด |
+| ADF, PP, KPSS, ZA | การทดสอบความนิ่ง Augmented Dickey–Fuller, Phillips–Perron, KPSS, Zivot–Andrews |
+| GPH d | ค่าประมาณอันดับหน่วยความจำยาว (Long memory) ของ Geweke–Porter-Hudak |
