@@ -59,5 +59,15 @@ vix_term_project/
   runs/<run_name>/                 config_frozen.yaml, run_manifest.json, training/, frozen/, test/, backtest/, figures/, reports/
 ```
 
+## งานที่เชื่อมโยงกับ repository นี้
+| สิ่งที่ | อยู่ที่ไหน |
+|---|---|
+| โปรเจกต์บน Claude (Term Project) | repository นี้เชื่อมกับโปรเจกต์แล้ว ใช้สั่งงานวิจัย/รายงานต่อได้จากโปรเจกต์ |
+| สรุปทฤษฎี Deep Learning (MIT 6.S191 + D2L) | Claude Doc: https://claude.ai/artifact/WxSNrQtEa9TWk77b8V9RHX |
+| ผลลัพธ์ formal_v1 / formal_colab_v1 | Google Drive `vix_term_project/runs/` (นอก Git) |
+| โค้ดที่ใช้รัน formal_v1 | commit `892dcc7` |
+| การวิเคราะห์เชิงสำรวจ exploratory_v1 (ไม่ใช่ผลยืนยัน) | ไฟล์ผลในโฟลเดอร์โปรเจกต์ `exploratory_v1/` โค้ดยังไม่ได้ push เข้า repo |
+| รายงานฉบับส่ง (rev 3) | ไฟล์ในโฟลเดอร์โปรเจกต์ `report_v3/` |
+
 ## การใช้ Generative AI
 โค้ดและเอกสารจัดทำโดยใช้ Claude (Anthropic) ช่วยเขียนตาม protocol ผู้จัดทำตรวจโค้ด รันการทดลอง และรับผิดชอบผลและข้อสรุปเอง
