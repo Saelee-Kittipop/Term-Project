@@ -65,7 +65,7 @@ vix_term_project/
 | โปรเจกต์บน Claude (Term Project) | repository นี้เชื่อมกับโปรเจกต์แล้ว ใช้สั่งงานวิจัย/รายงานต่อได้จากโปรเจกต์ |
 | สรุปทฤษฎี Deep Learning (MIT 6.S191 + D2L) | Claude Doc: https://claude.ai/artifact/WxSNrQtEa9TWk77b8V9RHX |
 | ผลลัพธ์ formal_v1 / formal_colab_v1 | Google Drive `vix_term_project/runs/` (นอก Git) |
-| โค้ดที่ใช้รัน formal_v1 | tag `formal_v1` = commit `892dcc7` |
+| โค้ดที่ใช้รัน formal_v1 | commit `892dcc7` |
 | การวิเคราะห์เชิงสำรวจ exploratory_v1 (ไม่ใช่ผลยืนยัน) | ไฟล์ผลในโฟลเดอร์โปรเจกต์ `exploratory_v1/` โค้ดยังไม่ได้ push เข้า repo |
 | รายงานฉบับส่ง (rev 3) | ไฟล์ในโฟลเดอร์โปรเจกต์ `report_v3/` |
 
