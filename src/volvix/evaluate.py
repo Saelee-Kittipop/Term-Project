@@ -156,14 +156,23 @@ def select_cutoff(f_val, h_val, mu: float) -> dict:
     return {"cutoff": float(best_c), "val_loss": float(best_l)}
 
 
-def alert_metrics(h, a, score) -> dict:
+def alert_metrics(h, a, score, mu: float | None = None) -> dict:
+    """Confusion counts and rates. False alarms: FP; false-alarm rate = FP/(FP+TN) (T2 of [S13]);
+    share of alerts that are false = FP/(TP+FP) = 1 - precision; missed-crisis rate = FN/(TP+FN) (T1)."""
     from sklearn.metrics import average_precision_score
     c = confusion(h, a)
     prec = c["TP"] / (c["TP"] + c["FP"]) if c["TP"] + c["FP"] else 0.0
     rec = c["TP"] / (c["TP"] + c["FN"]) if c["TP"] + c["FN"] else np.nan
     f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
-    return {**c, "precision": prec, "recall": rec, "F1": f1, "alert_rate": float(np.mean(a)),
-            "AP": float(average_precision_score(h, score)) if np.any(h) else np.nan}
+    neg = c["FP"] + c["TN"]
+    out = {**c, "precision": prec, "recall": rec, "F1": f1, "alert_rate": float(np.mean(a)),
+           "false_alarm_rate": c["FP"] / neg if neg else np.nan,
+           "false_alert_share": c["FP"] / (c["TP"] + c["FP"]) if c["TP"] + c["FP"] else np.nan,
+           "missed_rate": 1 - rec if np.isfinite(rec) else np.nan,
+           "AP": float(average_precision_score(h, score)) if np.any(h) else np.nan}
+    if mu is not None:
+        out["sarlin_loss"] = sarlin_loss(h, a, mu)
+    return out
 
 
 # ============================================================ layer 3: economic value

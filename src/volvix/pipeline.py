@@ -305,7 +305,7 @@ class Run:
                             A.append(gt[m].to_numpy() > cut)
                             S.append(gt[m].to_numpy())
                         al.append({"model": m, "tau_quantile": q, "mu": mu,
-                                   **E.alert_metrics(np.concatenate(H), np.concatenate(A), np.concatenate(S))})
+                                   **E.alert_metrics(np.concatenate(H), np.concatenate(A), np.concatenate(S), mu)})
             alerts = pd.DataFrame(al)
             alerts.to_csv(res_dir / f"T6_{arm}_alerts.csv", index=False)
             summary[arm] = {"n_test": int(len(te)), "test_start": str(te.index.min().date()),

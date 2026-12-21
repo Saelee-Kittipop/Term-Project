@@ -87,3 +87,12 @@ def test_vix_lag_option(tmp_path):
     common = p0.index.intersection(p1.index)[5:50]
     prev = p0["vix"].shift(1).reindex(common)
     assert np.allclose(p1["vix"].reindex(common), prev)
+
+
+def test_alert_metrics_false_alarms():
+    h = np.array([1, 1, 0, 0, 0, 0], bool)
+    a = np.array([1, 0, 1, 0, 0, 0], bool)
+    m = E.alert_metrics(h, a, a.astype(float), mu=0.8)
+    assert (m["TP"], m["FP"], m["FN"], m["TN"]) == (1, 1, 1, 3)
+    assert np.isclose(m["false_alarm_rate"], 1 / 4) and np.isclose(m["false_alert_share"], 1 / 2)
+    assert np.isclose(m["sarlin_loss"], 0.8 * 0.5 * 2 / 6 + 0.2 * 0.25 * 4 / 6)

@@ -93,7 +93,7 @@ Robustness (ไม่บังคับ รันหลังผลหลัก�
 | `results/T3_<arm>_mcs_qlike.csv` | Model Confidence Set | 4.2 |
 | `results/T4_<arm>_qlike_by_window.csv` | QLIKE แยกตามหน้าต่างทดสอบ | 4.4 |
 | `results/T5_<arm>_var.csv` | VaR | 4.5 |
-| `results/T6_<arm>_alerts.csv` | Confusion matrix, precision, recall, F1, AP (+ ความไวของ τ และ μ) | 4.6 |
+| `results/T6_<arm>_alerts.csv` | Confusion matrix, recall, precision, F1, AP, อัตราเตือนผิด FP/(FP+TN), สัดส่วนสัญญาณที่ผิด, Sarlin loss (+ ความไวของ τ และ μ) | 4.6 |
 | `results/T7_vix_ablation_holm.csv` | p-value ของคู่ VIX หลังปรับ Holm | 4.3 |
 | `results/T8_backtest.csv`, `T9_backtest_sensitivity.csv` | CAGR, Sharpe, MaxDD, turnover, ต้นทุน, Sharpe test | 4.7 |
 | `figures/F1–F5_<arm>_*.png` | ข้อมูล, พยากรณ์, QLIKE รายหน้าต่าง, confusion matrix, NAV | บทที่ 4 |
