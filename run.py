@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from volvix.data import synthetic_inputs  # noqa: E402
 from volvix.pipeline import Run, load_config  # noqa: E402
 
-STAGES = ["data", "diagnostics", "tune", "forecast", "evaluate", "backtest", "figures"]
+STAGES = ["data", "diagnostics", "garch_r", "tune", "forecast", "evaluate", "backtest", "figures"]
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

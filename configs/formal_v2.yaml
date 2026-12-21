@@ -60,10 +60,11 @@ baselines:
   hv_window: 22                  # same window as the anchor's lagged volatility
   ewma_lambda: 0.94              # RiskMetrics
   garch: {p: [1, 2, 3, 4], q: [1, 2, 3, 4], select: aic, dist: normal,
-          refit: daily_test_rolling}   # [RS24] AIC order choice, re-estimated with the latest data each step.
+          refit: daily_test_rolling,   # [RS24] AIC order choice, re-estimated with the latest data each step.
+          engine: r}                   # rugarch, r/garch_formal_v2.R (evidence tables T_R0-T_R3); "python" = arch
                                        # DEVIATION: order chosen once per window (daily choice = ~86k fits)
-  har: true                      # [C09] daily / weekly / monthly squared-return averages
-  har_iv: true                   # [BCN11] + implied variance (VIX/100)^2
+  har: false                     # not in [RS24]; code kept ([C09]) but off to keep the model set to the anchor's
+  har_iv: false                  # not in [RS24]; [BCN11] + (VIX/100)^2
 
 lstm:
   output: softplus               # DEVIATION: [RS24] ReLU; softplus keeps forecasts > 0 (QLIKE, VaR need it)

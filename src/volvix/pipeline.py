@@ -1,4 +1,4 @@
-"""formal_v2 pipeline: data -> diagnostics -> tuning -> rolling forecasts -> evaluation -> backtest -> figures.
+"""formal_v2 pipeline: data -> diagnostics -> GARCH in R -> tuning -> rolling forecasts -> evaluation -> backtest -> figures.
 
 Every stage writes to <root>/runs/<run>/ and skips work already on disk, so a Colab disconnect only loses the
 window in progress.
@@ -22,10 +22,15 @@ from . import evaluate as E
 from . import lstm as N
 from .windows import check_no_overlap, eligible_origins, make_windows
 
-BASE_MODELS = ["HV", "EWMA", "GARCH", "HAR", "HAR_IV"]
 DL_MODELS = ["LSTM_A", "LSTM_B"]
-MODELS = BASE_MODELS + DL_MODELS
-VIX_PAIRS = [("LSTM_B", "LSTM_A"), ("HAR_IV", "HAR")]
+
+
+def model_lists(cfg: dict) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Benchmarks, all models and VIX ablation pairs implied by the config (HAR / HAR-IV are optional)."""
+    b = cfg["baselines"]
+    base = ["HV", "EWMA", "GARCH"] + (["HAR"] if b.get("har") else []) + (["HAR_IV"] if b.get("har_iv") else [])
+    pairs = [("LSTM_B", "LSTM_A")] + ([("HAR_IV", "HAR")] if b.get("har") and b.get("har_iv") else [])
+    return base, base + DL_MODELS, pairs
 
 
 def _json(path: Path, obj) -> None:
@@ -54,6 +59,8 @@ class Run:
         self.label = "FORMAL" if cfg.get("status") == "FROZEN" and not exploratory else "EXPLORATORY"
         self.arms = list(cfg["arms"])
         self.panels, self.windows = {}, {}
+        self.base_models, self.models, self.vix_pairs = model_lists(cfg)
+        self.garch_engine = cfg["baselines"]["garch"].get("engine", "python")
 
     # ------------------------------------------------------------------ stage: data
     def stage_data(self):
@@ -87,6 +94,7 @@ class Run:
                 check_no_overlap(w, p, cfg["target"]["horizon"])
             self.panels[arm], self.windows[arm] = p, ws
             rep["eligible_origins"] = int(len(org))
+            self._export_r(arm, p, ws)
             rep["windows"] = [w.summary(p.index) for w in ws]
             reports[arm] = rep
             self.log(f"[data] {arm}: {rep['first_date']}..{rep['last_date']} rows={rep['rows']} windows={len(ws)} "
@@ -95,6 +103,45 @@ class Run:
             reports["gspc_replication_check"] = D.gspc_check(cfg, self.inputs, self.panels["spy"])
         _json(self.dir / "data" / "data_report.json", reports)
         return reports
+
+    def _export_r(self, arm: str, p: pd.DataFrame, ws) -> None:
+        """Plain CSV inputs for r/garch_formal_v2.R (rows are 0-based panel positions)."""
+        d = self.dir / "data"
+        pd.DataFrame({"row": np.arange(len(p)), "date": p.index.strftime("%Y-%m-%d"), "r_ref": p["r_ref"].to_numpy()}
+                     ).to_csv(d / f"{arm}_r_input.csv", index=False, float_format="%.12g")
+        rows = [pd.DataFrame({"window": w.k, "split": s, "row": getattr(w, s)}) for w in ws for s in ("train", "val", "test")]
+        pd.concat(rows).to_csv(d / f"{arm}_windows.csv", index=False)
+        g = self.cfg["baselines"]["garch"]
+        pd.DataFrame({"key": ["p", "q", "horizon", "annualization", "arms", "dist"],
+                      "value": [",".join(map(str, g["p"])), ",".join(map(str, g["q"])), self.cfg["target"]["horizon"],
+                                self.cfg["target"]["annualization"], ",".join(self.arms), g["dist"]]}
+                     ).to_csv(d / "r_settings.csv", index=False)
+
+    # ------------------------------------------------------------------ stage: GARCH in R (rugarch)
+    def stage_garch_r(self):
+        if self.garch_engine != "r":
+            self.log("[garch_r] engine is python; skipped")
+            return
+        import shutil
+        rs = shutil.which("Rscript")
+        if rs is None:
+            raise SystemExit("Rscript not found. Install R and rugarch (see README), or run r/garch_formal_v2.R in RStudio.")
+        script = Path(__file__).resolve().parents[2] / "r" / "garch_formal_v2.R"
+        if all((self.dir / "garch_r" / f"{a}_garch_forecasts.csv").exists() for a in self.arms):
+            self.log("[garch_r] reuse existing R output")
+            return
+        t0 = time.time()
+        proc = subprocess.run([rs, str(script), str(self.dir)], text=True)
+        if proc.returncode != 0:
+            raise SystemExit(f"R GARCH step failed (exit {proc.returncode})")
+        self.log(f"[garch_r] done in {(time.time() - t0) / 60:.1f} min")
+
+    def _garch_r(self, arm: str) -> pd.DataFrame:
+        f = self.dir / "garch_r" / f"{arm}_garch_forecasts.csv"
+        if not f.exists():
+            raise SystemExit(f"{f} not found: run the stage garch_r (or r/garch_formal_v2.R in RStudio) first")
+        g = pd.read_csv(f, parse_dates=["date"])
+        return g.set_index(["window", "split", "date"])["GARCH"]
 
     # ------------------------------------------------------------------ stage: diagnostics (training block of window 0)
     def stage_diagnostics(self):
@@ -164,11 +211,14 @@ class Run:
                                     "y": p["y"].iloc[rows].to_numpy(), "y_end": p["y_end"].iloc[rows].to_numpy()},
                                    index=p.index[rows])
                 out["HV"], out["EWMA"] = hv.iloc[rows].to_numpy(), ew.iloc[rows].to_numpy()
-                g, ginfo = B.garch_window(p, w, cfg)
-                out["GARCH"] = g.iloc[rows].to_numpy()
+                ginfo = {"engine": self.garch_engine}
+                if self.garch_engine == "python":
+                    g, ginfo = B.garch_window(p, w, cfg)
+                    out["GARCH"] = g.iloc[rows].to_numpy()      # engine "r": merged from garch_r/ in _collect
                 for iv, name in ((False, "HAR"), (True, "HAR_IV")):
-                    s, _ = B.har_window(p, w, cfg, iv)
-                    out[name] = s.iloc[rows].to_numpy()
+                    if name in self.base_models:
+                        s, _ = B.har_window(p, w, cfg, iv)
+                        out[name] = s.iloc[rows].to_numpy()
                 info = {"garch": ginfo, "lstm": {}}
                 for m in ("A", "B"):
                     X, Y, scal = N.window_arrays(p, w, assets, m, L)
@@ -184,12 +234,18 @@ class Run:
                 f.parent.mkdir(exist_ok=True)
                 out.to_parquet(f)
                 _json(self.dir / "forecasts" / f"{arm}_w{w.k:02d}_info.json", info)
-                self.log(f"[forecast] {arm} window {w.k}: GARCH({ginfo['p']},{ginfo['q']}) "
-                         f"{(time.time()-t0)/60:.1f} min")
+                self.log(f"[forecast] {arm} window {w.k}: {(time.time()-t0)/60:.1f} min")
 
     def _collect(self, arm: str) -> pd.DataFrame:
         fs = sorted((self.dir / "forecasts").glob(f"{arm}_w*.parquet"))
-        return pd.concat([pd.read_parquet(f) for f in fs])
+        fc = pd.concat([pd.read_parquet(f) for f in fs])
+        if self.garch_engine == "r":
+            g = self._garch_r(arm)
+            key = pd.MultiIndex.from_arrays([fc["window"].to_numpy(), fc["split"].to_numpy(), fc.index])
+            fc["GARCH"] = g.reindex(key).to_numpy()
+            if fc["GARCH"].isna().any():
+                raise SystemExit(f"{arm}: {int(fc['GARCH'].isna().sum())} forecasts have no R GARCH value")
+        return fc
 
     # ------------------------------------------------------------------ stage: evaluation (layers 1 and 2)
     def stage_evaluate(self):
@@ -203,28 +259,28 @@ class Run:
             te = fc[fc["split"] == "test"]
             te = te[~te.index.duplicated()]
             y = te["y"].to_numpy()
-            F = te[MODELS]
+            F = te[self.models]
             mt = E.metrics_table(y, F)
             mt.to_csv(res_dir / f"T1_{arm}_accuracy.csv", index=False)
-            Ls = {m: E.losses(y, F[m]) for m in MODELS}
+            Ls = {m: E.losses(y, F[m]) for m in self.models}
             dm_rows = []
-            pairs = VIX_PAIRS + [(d, b) for d in DL_MODELS for b in BASE_MODELS]
+            pairs = self.vix_pairs + [(d, b) for d in DL_MODELS for b in self.base_models]
             for a, b in pairs:
                 for loss in ("qlike", "se_var", "log_se"):
                     r = E.diebold_mariano(Ls[a][loss], Ls[b][loss], cfg["target"]["horizon"], ev["dm"]["hac_lag"])
-                    ci = E.block_bootstrap_ci(Ls[a][loss] - Ls[b][loss], **ev["bootstrap"]) if (a, b) in VIX_PAIRS else {}
+                    ci = E.block_bootstrap_ci(Ls[a][loss] - Ls[b][loss], **ev["bootstrap"]) if (a, b) in self.vix_pairs else {}
                     dm_rows.append({"arm": arm, "model": a, "vs": b, "loss": loss, **r, **ci})
-                    if (a, b) in VIX_PAIRS and loss == ev["primary_loss"]:
+                    if (a, b) in self.vix_pairs and loss == ev["primary_loss"]:
                         pvals_vix[f"{arm}:{a}-{b}"] = r["p_value"]
             pd.DataFrame(dm_rows).to_csv(res_dir / f"T2_{arm}_diebold_mariano.csv", index=False)
-            mcs = E.model_confidence_set(pd.DataFrame({m: Ls[m]["qlike"] for m in MODELS}), **ev["mcs"])
+            mcs = E.model_confidence_set(pd.DataFrame({m: Ls[m]["qlike"] for m in self.models}), **ev["mcs"])
             mcs.to_csv(res_dir / f"T3_{arm}_mcs_qlike.csv", index=False)
             # per test window (changing market conditions)
             pw = []
             for k, g in te.groupby("window"):
                 row = {"window": int(k), "start": str(g.index.min().date()), "end": str(g.index.max().date()),
                        "mean_y_pp": float(g["y"].mean() * 100)}
-                for m in MODELS:
+                for m in self.models:
                     row[m] = float(E.losses(g["y"], g[m])["qlike"].mean())
                 pw.append(row)
             pd.DataFrame(pw).to_csv(res_dir / f"T4_{arm}_qlike_by_window.csv", index=False)
@@ -238,7 +294,7 @@ class Run:
                 for mu in [ev["alerts"]["mu"]] + ev["alerts"]["mu_sensitivity"]:
                     if q != ev["alerts"]["tau_quantile"] and mu != ev["alerts"]["mu"]:
                         continue
-                    for m in MODELS:
+                    for m in self.models:
                         H, A, S = [], [], []
                         for w in self.windows[arm]:
                             tau = float(np.quantile(p["y"].iloc[w.train], q))
@@ -289,7 +345,7 @@ class Run:
                 return E.backtest(days, r_ref, rf, yh, sig.to_numpy(), band, cost, pc["max_weight"], ar, wts)
             bh = run(sig.to_numpy())                                   # w = 1 every day
             navs = {"BuyHold": bh}
-            for m in MODELS:
+            for m in self.models:
                 yh = te[m].reindex(days).to_numpy()
                 navs[m] = run(yh)
                 # static comparator: per window, the mean validation target weight held constant

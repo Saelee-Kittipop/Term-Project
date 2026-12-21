@@ -47,7 +47,8 @@ def make_all(run) -> None:
 
         # F2 forecast vs actual (same axes in both panels)
         fig, axs = plt.subplots(2, 1, figsize=(9, 5.4), sharex=True, sharey=True)
-        for a, models in zip(axs, (["GARCH", "LSTM_A", "LSTM_B"], ["HAR", "HAR_IV", "EWMA"])):
+        panels = (["GARCH", "LSTM_A", "LSTM_B"], [m for m in run.base_models if m != "GARCH"])
+        for a, models in zip(axs, panels):
             a.plot(te.index, te["y"] * 100, lw=0.5, color=COL["y"], alpha=0.5, label=LBL["y"])
             for m in models:
                 a.plot(te.index, te[m] * 100, lw=0.9, color=COL[m], label=LBL[m])
@@ -60,7 +61,7 @@ def make_all(run) -> None:
         # F3 QLIKE by test window
         pw = pd.read_csv(run.dir / "results" / f"T4_{arm}_qlike_by_window.csv")
         fig, ax = plt.subplots(figsize=(9, 3.2))
-        for m in ["GARCH", "HAR_IV", "LSTM_A", "LSTM_B"]:
+        for m in [m for m in ["GARCH", "HAR_IV", "LSTM_A", "LSTM_B"] if m in run.models]:
             ax.plot(pd.to_datetime(pw["start"]), pw[m], marker="o", ms=3, lw=1, color=COL[m], label=LBL[m])
         ax.set_ylabel("QLIKE (lower = better)"); ax.legend(ncol=4, fontsize=7.5); _years(ax)
         fig.savefig(out / f"F3_{arm}_qlike_by_window.png", bbox_inches="tight"); plt.close(fig)

@@ -4,7 +4,7 @@
 
 Repo นี้มีเฉพาะส่วนที่ใช้รันการทดลอง formal_v2 คำอธิบายทั้งหมดอยู่ในไฟล์นี้
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Saelee-Kittipop/term-project/blob/main/notebooks/colab_formal_v2.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Saelee-Kittipop/Term-Project/blob/main/notebooks/colab_formal_v2.ipynb)
 
 ## 1. งานนี้ทำอะไร
 พยากรณ์ความผันผวนของพอร์ตในอีก 5 วันทำการด้วย LSTM แล้วนำค่าพยากรณ์ไปใช้สองทาง:
@@ -15,7 +15,7 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 - **Model A:** ไม่มี VIX
 - **Model B:** เพิ่ม VIX โดยส่วนอื่นเหมือนกันทุกประการ
 
-เกณฑ์เปรียบเทียบคือ HV22, EWMA, GARCH, HAR และ HAR-IV
+เกณฑ์เปรียบเทียบคือ HV22, EWMA และ GARCH (ประมาณด้วย R/rugarch) รวมทั้งหมด 5 แบบจำลอง
 
 | สัญลักษณ์ | ความหมาย |
 |---|---|
@@ -35,8 +35,7 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 | Purge | ตัด 5 origin ท้ายชุดฝึกและชุดตรวจสอบ | López de Prado (2018) |
 | LSTM | MSE, Adam, batch 64, 100 epochs, early stopping patience 10, 3 seeds | [RS24] |
 | ปรับไฮเปอร์พารามิเตอร์ | Optuna TPE 50 trials ครั้งเดียวบนหน้าต่างแรก (layers, units, dropout, learning rate) | [RS24] (จำนวนครั้งและช่วงค้นหา); Akiba et al. (2019) |
-| GARCH | เลือก order ด้วย AIC (p,q ≤ 4) ประมาณใหม่ทุกวันในช่วงทดสอบ | [RS24] |
-| HAR / HAR-IV | ค่าเฉลี่ย squared returns 1/5/22 วัน (+ (VIX/100)²) | Corsi (2009); Busch et al. (2011) |
+| GARCH | R `rugarch`: เลือก order ด้วย AIC (p,q ≤ 4) บนชุดฝึก ประมาณใหม่ทุกวันในช่วงทดสอบ, normal QMLE + robust SE | [RS24]; Ghalanos (rugarch); Bollerslev & Wooldridge (1992) |
 | ความแม่นยำ | QLIKE (หลัก), MSE, DM + HLN, MCS | Patton (2011); Diebold & Mariano (1995); Hansen et al. (2011) |
 | ความเสี่ยง | VaR 1 วัน 95%/99%, Kupiec, Christoffersen | Kupiec (1995); Christoffersen (1998) |
 | สัญญาณเตือน | ความเสี่ยงสูง = Y > P90 ของชุดฝึก; จุดตัดจาก loss μ·T1·P1 + (1−μ)·T2·P2, μ = 0.8 | Lo Duca & Peltonen (2013) (P90); Sarlin (2013); Holopainen & Sarlin (2017) |
@@ -49,6 +48,7 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 - **Softplus แทน ReLU:** ให้ค่าพยากรณ์เป็นบวกเสมอ เพราะ QLIKE และ VaR ต้องใช้
 - **เลือก order ของ GARCH ครั้งเดียวต่อหน้าต่าง:** ถ้าเลือกทุกวันต้องฟิตราว 86,000 ครั้ง
 - **P90 ของชุดฝึก แทน P90 ของทั้งตัวอย่าง:** Lo Duca & Peltonen (2013) ใช้ทั้งตัวอย่าง ซึ่งเป็น look-ahead ในงานพยากรณ์
+- **ไม่ใช้ HAR / HAR-IV:** ไม่อยู่ในเปเปอร์หลัก โค้ดยังอยู่ เปิดได้ด้วย `baselines.har: true` ใน config
 - **เวลาของ VIX:** ใช้ราคาปิด VIX วัน t ตามเปเปอร์หลัก ราคาปิดนี้คำนวณถึง 16:15 ET ช้ากว่าราคาปิด ETF 15 นาที จึงรัน robustness ด้วย VIX วัน t−1 (`configs/robust_vix_lag1.yaml`)
 
 ## 3. วิธีรัน (Colab)
@@ -60,6 +60,13 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
    - `F-F_Research_Data_Factors_daily.csv` (หรือ `_CSV.zip`)
 2. เปิด notebook จากปุ่ม Colab ด้านบน เลือก T4 GPU แล้วกด Run all
 3. ถ้า Colab หลุด ให้กด Run all ใหม่ ระบบจะข้ามงานที่บันทึกลง Drive แล้ว
+
+**GARCH ใน R:** notebook ติดตั้ง R และ `rugarch` ให้เอง แล้วรัน `r/garch_formal_v2.R` ในขั้น `garch_r` (CPU) ก่อน LSTM
+ถ้าอยากรันใน RStudio แทน:
+1. บน Colab รันเฉพาะขั้น data: `python run.py ... --stages data`
+2. ดาวน์โหลดโฟลเดอร์ `runs/formal_v2/data/` จาก Drive
+3. ใน RStudio: `install.packages("rugarch")` แก้ `RUN_DIR` บรรทัดบนของ `r/garch_formal_v2.R` ให้ชี้โฟลเดอร์ `formal_v2` แล้วกด Source
+4. อัปโหลดโฟลเดอร์ `garch_r/` ที่ได้กลับไปไว้ใน `runs/formal_v2/` บน Drive แล้วกด Run all บน Colab ระบบจะใช้ผลจาก R ที่มีอยู่
 
 ลิงก์ดาวน์โหลดไฟล์ Yahoo (ช่วง 1999-01-01 ถึง 2026-11-30 ใช้เฉพาะตั้งแต่ปี 2000):
 `https://query1.finance.yahoo.com/v8/finance/chart/<SPY|IEF|%5EGSPC>?period1=915148800&period2=1796083200&interval=1d&events=div%7Csplit&includeAdjustedClose=true`
@@ -75,6 +82,11 @@ Robustness (ไม่บังคับ รันหลังผลหลัก�
 | `manifest.json` | commit, sha256 ของไฟล์ input, config hash, GPU | ภาคผนวก |
 | `data/data_report.json` | ช่วงข้อมูล การตรวจคุณภาพ หน้าต่างทุกรอบ การเทียบ Y จาก ^GSPC กับ SPY | 3.1, 3.5 |
 | `diagnostics/` | ADF/PP/KPSS/ZA, Jarque-Bera, Ljung-Box, ARCH-LM บนชุดฝึกหน้าต่างแรก | 4.1 |
+| `garch_r/T_R0_<arm>_pre_garch.csv` | ทดสอบผล ARCH ก่อนฟิต (ARCH-LM, Ljung-Box r², Jarque-Bera) ทุกชุดฝึก | 4.1 |
+| `garch_r/T_R1_<arm>_aic_grid.csv` | AIC/BIC ของทุก (p,q) ทุกหน้าต่าง = หลักฐานการเลือก order | 3.6, ภาคผนวก |
+| `garch_r/T_R2_<arm>_selected.csv` | order ที่เลือก, พารามิเตอร์ + robust SE, persistence, half-life, ทดสอบ residual | 4.1, ภาคผนวก |
+| `garch_r/T_R3_<arm>_test_refits.csv` | การประมาณใหม่รายวันในช่วงทดสอบ (จำนวนที่ไม่ converge) | ภาคผนวก |
+| `garch_r/R_observations.txt`, `R_F1–F3_*.png` | สรุปข้อสังเกตอัตโนมัติ, heatmap AIC, กราฟวินิจฉัย, order รายหน้าต่าง | 4.1, ภาคผนวก |
 | `tuning/optuna.json` | trials ทั้งหมดและค่าที่เลือก | 3.6 |
 | `results/T1_<arm>_accuracy.csv` | QLIKE, MSE, RMSE, MAE, log-RMSE | 4.2 |
 | `results/T2_<arm>_diebold_mariano.csv` | DM ทุกคู่ + CI ของคู่ VIX | 4.2–4.3 |
@@ -93,7 +105,8 @@ configs/formal_v2.yaml       pre-registration: ทุกค่าพร้อม
 configs/synthetic_test.yaml  ค่าขนาดเล็กสำหรับทดสอบระบบด้วยข้อมูลสังเคราะห์
 src/volvix/data.py           อ่านไฟล์ Yahoo/Cboe/French → panel, Y, ตรวจคุณภาพ
 src/volvix/windows.py        หน้าต่างเลื่อน + purge + ตรวจการซ้อนของ Y
-src/volvix/baselines.py      HV, EWMA, GARCH, HAR, HAR-IV
+src/volvix/baselines.py      HV, EWMA (+ GARCH ใน Python และ HAR สำหรับตรวจทาน, ปิดอยู่)
+r/garch_formal_v2.R          GARCH ด้วย rugarch: เลือก AIC, พยากรณ์, ทดสอบวินิจฉัย, กราฟ
 src/volvix/lstm.py           LSTM, Min-Max scaler, Optuna
 src/volvix/evaluate.py       QLIKE, DM, MCS, VaR, สัญญาณเตือน, backtest, Sharpe test
 src/volvix/pipeline.py       ลำดับขั้นตอนและการบันทึกผล
@@ -104,8 +117,9 @@ tests/test_core.py           target, purge, scaler, จุดตัด, จั�
 ทดสอบในเครื่อง:
 ```bash
 python -m pytest -q
-python run.py --synthetic --root /tmp/vx --run-name synth
+python run.py --synthetic --root /tmp/vx --run-name synth   # ต้องมี R + rugarch
 ```
+ตรวจกับข้อมูลสังเคราะห์ (หน้าต่างแรก แขน b6040) แล้ว: ค่าพยากรณ์ GARCH จาก R กับจาก Python (`arch`) ต่างกันไม่เกิน 0.04 จุดร้อยละของความผันผวนต่อปี
 
 ## 6. งานก่อนหน้า
 formal_v1 (พอร์ต 5 ETF ปี 2008–2025) เป็นการศึกษานำร่อง ดูโค้ดและ protocol ได้ที่ commit `892dcc7`
