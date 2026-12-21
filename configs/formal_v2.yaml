@@ -44,7 +44,7 @@ pre_estimation_diagnostics:          # training window only, reported, not used 
 features:
   lookback: 60
   model_A: [asset_returns]                                 # 60 x k (k = 1 or 2)
-  model_B: [asset_returns, log_vix_lag1, dlog_vix_lag1]    # A + VIX only; nothing else differs
+  model_B: [asset_returns, log_vix_lag1, dlog_vix_lag1]    # A + VIX only; level as in anchor/HAR-IV, change for stationarity
   scaler: standard                                         # fit on each training window only
 
 splits:                              # anchor scheme + purge/embargo for the 5-day target
@@ -73,8 +73,8 @@ training:
   loss: log_mse
   bias_correction: exp_half_validation_residual_variance  # fixes the Jensen under-forecast seen in formal_v1
   tuning:
-    method: optuna_tpe
-    trials: 30
+    method: optuna_tpe                                   # sequential search (Akiba et al. 2019); random > grid (Bergstra & Bengio 2012)
+    trials: 50                                           # anchor: random search, 50 trials (Keras Tuner)
     where: first_window_validation_only                   # anchor tunes once on the first in-sample block
     space: {learning_rate: [1.0e-4, 3.0e-3, log], dropout: [0.0, 0.4], hidden: [16, 32, 64], weight_decay: [0.0, 1.0e-3]}
     shared_by_A_and_B: true
@@ -110,8 +110,9 @@ portfolio:                           # single mechanism (formal_v1 alert switchi
                                                  # with past data only (Liu, Tang & Zhou 2019; Cederburg et al. 2020)
   sigma_target_sensitivity: [fixed_0.10, median_y_of_training_window]
   leverage: none
-  rebalance_every_days: 5
-  no_trade_band: 0.10                # trade only if |w* - w_held| > 10 percentage points
+  monitoring: daily                  # move-based rather than time-based rebalancing (Leland 1999; Holden & Holden 2013)
+  no_trade_band: 0.05                # trade only if |w* - w_held| > 5 percentage points
+  trade_to: band_edge                # optimal under proportional costs: trade to the nearest band edge
   signal_delay_days: 1               # forecast after close t, trade at close t+1
   cost_bps_per_side_base: 15         # Thai broker commission + 7% VAT + half-spread + SEC fee
   cost_bps_sensitivity: [5, 10, 20, 30]
@@ -119,4 +120,4 @@ portfolio:                           # single mechanism (formal_v1 alert switchi
   benchmarks: [buy_and_hold_reference, static_at_mean_validation_weight]
   metrics: [net_cagr, ann_vol, sharpe, max_drawdown, turnover, cumulative_cost]
   sharpe_test: ledoit_wolf_2008
-  sensitivity: {rebalance_every_days: [1, 10], no_trade_band: [0.0, 0.05, 0.20]}
+  sensitivity: {no_trade_band: [0.0, 0.10, 0.20], trade_to: [target], time_based_every_days: [5]}
