@@ -10,7 +10,9 @@
 #   [LdP18] Lopez de Prado (2018) — purging overlapping labels
 #   [P11] Patton (2011) — QLIKE;  [DM95] Diebold & Mariano (1995);  [HLN97];  [HLN11] Hansen, Lunde & Nason (2011) MCS
 #   [C09] Corsi (2009) HAR;  [BCN11] Busch, Christensen & Nielsen (2011) HAR-IV
-#   [S13] Sarlin (2013); [HS17] Holopainen & Sarlin (2017) — early-warning loss, mu = 0.8
+#   [S13] Sarlin (2013) Econ. Letters 119(1); [HS17] Holopainen & Sarlin (2017) Quant. Finance 17(12) 1933-63 — loss, mu = 0.8
+#   [LP13] Lo Duca & Peltonen (2013) J. Banking & Finance 37(7) 2183-95 — event = stress index above its 90th percentile
+#   [Cboe] VIX FAQ: spot VIX calculated 9:30-16:15 ET, so the daily close is 15 min after the 16:00 ETF close
 #   [L99] Leland (1999) — no-trade band, trade to band edge;  [LW08] Ledoit & Wolf (2008) — Sharpe test
 #   [K95] Kupiec (1995); [C98] Christoffersen (1998);  [A19] Akiba et al. (2019) Optuna
 # formal_v1 (5-ETF pilot) is reproducible from commit 892dcc7.
@@ -45,6 +47,7 @@ features:                        # [RS24] Table 1
   vol_window: 22                 # [RS24] 22-day rolling SD = "lagged volatility"
   model_A: [log_returns, lagged_vol]
   model_B: [log_returns, lagged_vol, vix_close]   # [RS24] VIX close; only difference between A and B
+  vix_lag: 0                     # 0 = VIX close of day t (as [RS24]); robustness run uses 1 (configs/robust_vix_lag1.yaml)
   scaler: minmax                 # [RS24] Min-Max fitted on the current training segment
 
 splits:                          # [RS24] 3.2.2
@@ -84,7 +87,7 @@ evaluation:
   bootstrap: {block: 20, reps: 1000, seed: 2026}
   var_levels: [0.95, 0.99]       # 1-day Gaussian VaR, [K95] + [C98]
   alerts:
-    tau_quantile: 0.90           # empirical 90th percentile of training-window Y (no look-ahead)
+    tau_quantile: 0.90           # [LP13] 90th percentile; ADAPTED: training-window percentile, not full sample (no look-ahead)
     tau_sensitivity: [0.80, 0.95]
     mu: 0.8                      # [HS17] benchmark preference
     mu_sensitivity: [0.5]

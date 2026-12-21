@@ -99,6 +99,10 @@ def build_panel(cfg: dict, inputs: Path, arm: str) -> tuple[pd.DataFrame, dict]:
         d[f"r_{a}"] = ret[a]
         d[f"lr_{a}"] = np.log1p(ret[a])
     d["vix"] = vix.reindex(d.index)
+    lag = int(cfg["features"].get("vix_lag", 0))        # 0 = VIX close of day t (main); 1 = robustness, day t-1
+    if lag:
+        d["vix"] = d["vix"].shift(lag)
+    rep["vix_lag"] = lag
     d["rf"] = rf.reindex(d.index)
     rep["dates_missing_vix"] = int(d["vix"].isna().sum())
     rep["dates_missing_rf"] = int(d["rf"].isna().sum())

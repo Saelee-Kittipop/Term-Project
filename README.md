@@ -39,7 +39,7 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 | HAR / HAR-IV | ค่าเฉลี่ย squared returns 1/5/22 วัน (+ (VIX/100)²) | Corsi (2009); Busch et al. (2011) |
 | ความแม่นยำ | QLIKE (หลัก), MSE, DM + HLN, MCS | Patton (2011); Diebold & Mariano (1995); Hansen et al. (2011) |
 | ความเสี่ยง | VaR 1 วัน 95%/99%, Kupiec, Christoffersen | Kupiec (1995); Christoffersen (1998) |
-| สัญญาณเตือน | ความเสี่ยงสูง = Y > P90 ของชุดฝึก; จุดตัดจาก loss μ·T1·P1 + (1−μ)·T2·P2, μ = 0.8 | Sarlin (2013); Holopainen & Sarlin (2017) |
+| สัญญาณเตือน | ความเสี่ยงสูง = Y > P90 ของชุดฝึก; จุดตัดจาก loss μ·T1·P1 + (1−μ)·T2·P2, μ = 0.8 | Lo Duca & Peltonen (2013) (P90); Sarlin (2013); Holopainen & Sarlin (2017) |
 | ปรับพอร์ต | w = min(1, σ_target/Ŷ), σ_target = ความผันผวนของชุดฝึก, เงินสดได้ RF, โซนไม่ซื้อขาย 5 จุดแล้วซื้อขายถึงขอบโซน, ต้นทุน 15 bps | Moreira & Muir (2017); Leland (1999); Ledoit & Wolf (2008) |
 
 **ส่วนที่ต่างจากเปเปอร์หลัก (พร้อมเหตุผล)**
@@ -48,6 +48,8 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 - **Optuna แทน random search:** อาจารย์ขอ
 - **Softplus แทน ReLU:** ให้ค่าพยากรณ์เป็นบวกเสมอ เพราะ QLIKE และ VaR ต้องใช้
 - **เลือก order ของ GARCH ครั้งเดียวต่อหน้าต่าง:** ถ้าเลือกทุกวันต้องฟิตราว 86,000 ครั้ง
+- **P90 ของชุดฝึก แทน P90 ของทั้งตัวอย่าง:** Lo Duca & Peltonen (2013) ใช้ทั้งตัวอย่าง ซึ่งเป็น look-ahead ในงานพยากรณ์
+- **เวลาของ VIX:** ใช้ราคาปิด VIX วัน t ตามเปเปอร์หลัก ราคาปิดนี้คำนวณถึง 16:15 ET ช้ากว่าราคาปิด ETF 15 นาที จึงรัน robustness ด้วย VIX วัน t−1 (`configs/robust_vix_lag1.yaml`)
 
 ## 3. วิธีรัน (Colab)
 1. อัปโหลดไฟล์เข้า `MyDrive/vix_term_project/input_files/`:
@@ -61,6 +63,9 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 
 ลิงก์ดาวน์โหลดไฟล์ Yahoo (ช่วง 1999-01-01 ถึง 2026-11-30 ใช้เฉพาะตั้งแต่ปี 2000):
 `https://query1.finance.yahoo.com/v8/finance/chart/<SPY|IEF|%5EGSPC>?period1=915148800&period2=1796083200&interval=1d&events=div%7Csplit&includeAdjustedClose=true`
+
+Robustness (ไม่บังคับ รันหลังผลหลักเสร็จ ใช้เวลาเท่าการรันหลัก):
+`python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_vixlag1 --override configs/robust_vix_lag1.yaml`
 
 ถ้า `configs/formal_v2.yaml` ยังมีสถานะ `DRAFT` ผลจะถูกติดป้าย **EXPLORATORY** ผลที่ใช้ในเล่มต้องมาจาก config ที่ตรึงแล้ว (`status: FROZEN`) และ commit ไว้ก่อนรัน
 

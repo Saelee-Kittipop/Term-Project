@@ -1,0 +1,3 @@
+# Robustness only: VIX enters with a one-day lag, removing the 15-minute overlap between the VIX close (16:15 ET)
+# and the ETF close (16:00 ET). Everything else is identical to formal_v2.yaml. Run with --override and its own --run-name.
+features: {vix_lag: 1}

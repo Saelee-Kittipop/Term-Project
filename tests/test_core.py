@@ -77,3 +77,13 @@ def test_backtest_signal_delay_and_cap():
     assert np.isclose(bt["w"].iloc[1], 0.5)           # target from close 0 (0.2/0.4) traded at close 1
     assert np.isclose(bt["nav"].iloc[1], 1.0)         # day-1 return earned with weight 0
     assert bt["w"].max() <= 1.0                       # no leverage
+
+
+def test_vix_lag_option(tmp_path):
+    cfg, p0 = _setup(tmp_path)
+    cfg["features"]["vix_lag"] = 1
+    p1, rep = build_panel(cfg, tmp_path, "b6040")
+    assert rep["vix_lag"] == 1
+    common = p0.index.intersection(p1.index)[5:50]
+    prev = p0["vix"].shift(1).reindex(common)
+    assert np.allclose(p1["vix"].reindex(common), prev)
