@@ -9,7 +9,7 @@
 #   60/40 balanced benchmark:                   Ambachtsheer (1987); Brinson, Diermeier & Schlarbaum (1986)
 #   Purge/embargo for overlapping targets:      Lopez de Prado (2018)
 
-protocol_version: "spx-6040-v2-draft"
+protocol_version: "spx-6040-v2-draft2"
 status: DRAFT
 
 data:
@@ -41,11 +41,12 @@ target:                              # one Y per arm, on the FIXED-weight refere
 pre_estimation_diagnostics:          # training window only, reported, not used for model choice except GARCH order rule
   tests: [jarque_bera, ljung_box_r, ljung_box_r2, arch_lm_5_10, adf, pp, kpss, zivot_andrews, gph_d]
 
-features:
-  lookback: 60
-  model_A: [asset_returns]                                 # 60 x k (k = 1 or 2)
-  model_B: [asset_returns, log_vix_lag1, dlog_vix_lag1]    # A + VIX only; level as in anchor/HAR-IV, change for stationarity
-  scaler: standard                                         # fit on each training window only
+features:                            # follows the anchor unless marked DEVIATION
+  lookback: 22                       # anchor: "lookback period of 22-time steps"
+  model_A: [log_returns, lagged_vol_22d]                   # anchor LSTM inputs (log returns + lagged volatility)
+  model_B: [log_returns, lagged_vol_22d, vix_close]        # anchor VIX model adds VIX close prices; nothing else differs
+  vix_timing: close_t                # VIX close of day t, known before the post-close decision (anchor does not state timing)
+  scaler: minmax                     # anchor: Min-Max, fitted on the current training segment
 
 splits:                              # anchor scheme + purge/embargo for the 5-day target
   scheme: rolling
@@ -61,26 +62,27 @@ splits:                              # anchor scheme + purge/embargo for the 5-d
 baselines:
   hv_window: 20
   ewma_lambda: 0.94
-  garch: {select: aic_on_training_window, p: [1, 2], q: [1, 2], dist: [normal, t], refit: each_window}
+  garch: {select: aic, p: [1, 2, 3, 4], q: [1, 2, 3, 4], dist: normal, refit: daily_rolling}   # anchor: AIC over orders up to 4, re-estimated each step
   har: {lags: [1, 5, 22], proxy: daily_squared_returns}    # Corsi (2009)
   har_iv: {add: log_vix_lag1}                              # Busch, Christensen & Nielsen (2011)
 
 models:
-  lstm: {hidden: 32, dense: 16}
-  transformer: {d_model: 32, heads: 2, ff: 64, blocks: 1, dense: 16}
+  lstm: {tuned: true}                # anchor final: 2 LSTM layers x 128, tanh, dropout 0.1
+  transformer: {tuned: true}         # EXTENSION (Vaswani et al. 2017); same budget and search procedure as LSTM
 
 training:
-  loss: log_mse
-  bias_correction: exp_half_validation_residual_variance  # fixes the Jensen under-forecast seen in formal_v1
+  loss: mse                          # anchor: MSE on the volatility level (also removes formal_v1's log-target Jensen bias)
+  optimizer: adam
+  batch_size: 64                     # anchor
   tuning:
-    method: optuna_tpe                                   # sequential search (Akiba et al. 2019); random > grid (Bergstra & Bengio 2012)
-    trials: 50                                           # anchor: random search, 50 trials (Keras Tuner)
+    method: optuna_tpe               # DEVIATION: anchor used random search; Optuna requested by the advisor (Akiba et al. 2019)
+    trials: 50                       # anchor: 50 trials
     where: first_window_validation_only                   # anchor tunes once on the first in-sample block
-    space: {learning_rate: [1.0e-4, 3.0e-3, log], dropout: [0.0, 0.4], hidden: [16, 32, 64], weight_decay: [0.0, 1.0e-3]}
+    space: {layers: [1, 2, 3], units: [32, 64, 128], dropout: [0.0, 0.1, 0.2, 0.3], learning_rate: [1.0e-4, 1.0e-3, 1.0e-2]}   # anchor search dimensions
     shared_by_A_and_B: true
-  seeds: [11, 22, 33]
-  max_epochs: 100
-  patience: 10
+  seeds: [11, 22, 33]                # anchor: 3 executions per trial
+  max_epochs: 100                    # anchor
+  patience: 10                       # anchor
   ensemble: mean_log_vol_over_seeds
   deterministic: true
 
@@ -93,13 +95,13 @@ evaluation:
     multiple_testing: holm           # over the B-vs-A pairs
     bootstrap: {block_length: 20, reps: 1000, seed: 2026}
   layer2_risk:
-    var: {levels: [0.95, 0.99], horizon_days: 1, dist: [normal, student_t_df_from_training]}
+    var: {levels: [0.95, 0.99], horizon_days: 1, dist: normal}
     tests: [kupiec_pof, christoffersen_cc]
     alerts:
       tau: training_window_p90_of_y
-      cutoff_rule: cost_loss_on_validation
-      mu: 0.7
-      mu_sensitivity: [0.5, 0.8]
+      cutoff_rule: policymaker_loss_on_validation   # L(mu) = mu*T1*P1 + (1-mu)*T2*P2 (Sarlin 2013; Holopainen & Sarlin 2017)
+      mu: 0.8                                       # Holopainen & Sarlin benchmark: missing a crisis costs more than a false alarm
+      mu_sensitivity: [0.5]
       metrics: [recall, precision, f1, average_precision, confusion_matrix]
 
 portfolio:                           # single mechanism (formal_v1 alert switching is superseded)
