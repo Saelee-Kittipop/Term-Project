@@ -105,7 +105,10 @@ evaluation:
 portfolio:                           # single mechanism (formal_v1 alert switching is superseded)
   rule: volatility_targeting
   weight_formula: "w_t = min(1, sigma_target / yhat_t)"   # scales every risky asset by w_t; remainder in cash at RF
-  sigma_target: median_y_of_training_window
+  sigma_target: train_window_unconditional_vol   # ann. SD of reference daily returns in the current 12-year training window
+                                                 # = Moreira & Muir (2017) 'same unconditional vol' rule, estimated in real time
+                                                 # with past data only (Liu, Tang & Zhou 2019; Cederburg et al. 2020)
+  sigma_target_sensitivity: [fixed_0.10, median_y_of_training_window]
   leverage: none
   rebalance_every_days: 5
   no_trade_band: 0.10                # trade only if |w* - w_held| > 10 percentage points
