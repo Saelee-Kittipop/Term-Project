@@ -1,7 +1,7 @@
 [project]
 name = "volvix"
-version = "1.0.0"
-description = "Portfolio volatility forecasting with LSTM/Transformer and the incremental value of VIX (term project)"
+version = "2.0.0"
+description = "LSTM portfolio volatility forecasting and high-risk early warning (formal_v2)"
 requires-python = ">=3.10"
 
 [tool.pytest.ini_options]

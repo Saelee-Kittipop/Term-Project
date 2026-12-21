@@ -1,6 +1,6 @@
-"""HV20, EWMA(0.94) and GARCH(1,1) forecasts of the annualized forward five-day sample SD.
+"""Econometric benchmarks. All use the reference return r_ref and information up to origin t only.
 
-All use the reference-portfolio return r_ref and information up to the origin t only.
+Outputs are annualized 5-day volatility forecasts on the panel index (NaN where not produced).
 """
 from __future__ import annotations
 
@@ -10,87 +10,104 @@ import numpy as np
 import pandas as pd
 
 
-def hv_forecast(r: np.ndarray, valid: np.ndarray, window: int = 20, ann: int = 252) -> np.ndarray:
-    out = np.full(len(r), np.nan)
-    for t in range(window - 1, len(r)):
-        seg = slice(t - window + 1, t + 1)
-        if valid[seg].all():
-            out[t] = np.std(r[seg], ddof=1) * np.sqrt(ann)
-    return out
+def hv(panel: pd.DataFrame, window: int, ann: int) -> pd.Series:
+    return (panel["r_ref"].rolling(window).std(ddof=1) * np.sqrt(ann)).rename("HV")
 
 
-def ewma_forecast(r: np.ndarray, valid: np.ndarray, lam: float = 0.94, init_n: int = 60, ann: int = 252,
-                  first_return_pos: int = 1) -> tuple[np.ndarray, list[int]]:
-    """Zero-mean RiskMetrics EWMA.
-
-    At the origin of return number `init_n` (position first_return_pos+init_n-1) the variance forecast is
-    mean(r_1^2..r_init_n^2); afterwards var_t = lam*var_{t-1} + (1-lam)*r_t^2. The first init_n returns are
-    not re-processed. An invalid return leaves the variance unchanged and is reported.
-    """
-    n = len(r)
-    var = np.full(n, np.nan)
-    p0 = first_return_pos + init_n - 1
-    init = r[first_return_pos:p0 + 1]
-    if not valid[first_return_pos:p0 + 1].all():
-        raise ValueError("EWMA initialisation window contains invalid returns")
-    var[p0] = np.mean(init ** 2)
-    skipped = []
-    for t in range(p0 + 1, n):
-        if valid[t]:
-            var[t] = lam * var[t - 1] + (1 - lam) * r[t] ** 2
-        else:
-            var[t] = var[t - 1]
-            skipped.append(t)
-    return np.sqrt(ann * var), skipped
+def ewma(panel: pd.DataFrame, lam: float, ann: int, init: int = 60) -> pd.Series:
+    r = panel["r_ref"].to_numpy()
+    v = np.full(len(r), np.nan)
+    s = np.nanvar(r[1:init + 1])                       # seed from the first returns only
+    for t in range(1, len(r)):
+        s = lam * s + (1 - lam) * r[t] ** 2 if np.isfinite(r[t]) else s
+        v[t] = s
+    return pd.Series(np.sqrt(v * ann), index=panel.index, name="EWMA")
 
 
-def garch_forecast(r: pd.Series, valid: pd.Series, train_end: str, horizon: int = 5, ann: int = 252,
-                   p: int = 1, q: int = 1, dist: str = "normal") -> tuple[pd.Series, dict]:
-    """GARCH(1,1), constant mean, Gaussian; parameters estimated on training returns only (date <= train_end),
-    then the conditional variance is filtered forward with the parameters held fixed.
-
-    sigma_hat_{t,5} = sqrt(252/5 * sum_{h=1..5} v_{t+h|t}); returns are scaled to percent inside arch
-    and variances divided by 10000 back to decimal.
-    """
+# ------------------------------------------------------------------ GARCH [RS24]
+def _fit(x: np.ndarray, p: int, q: int, start=None):
     from arch import arch_model
+    m = arch_model(x, mean="Constant", vol="GARCH", p=p, q=q, dist="normal", rescale=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return m.fit(disp="off", starting_values=start, options={"maxiter": 500})
 
-    rv = r[valid.astype(bool)].dropna() * 100.0
-    gaps = int((~valid.astype(bool)).sum())
-    train = rv[rv.index <= pd.Timestamp(train_end)]
-    info = {"n_train_returns": int(len(train)), "train_first": str(train.index.min().date()),
-            "train_last": str(train.index.max().date()), "invalid_returns_dropped_from_filter": gaps,
-            "scale": "percent returns (x100); variance /10000 back to decimal"}
-    am = arch_model(train, mean="Constant", vol="GARCH", p=p, q=q, dist=dist, rescale=False)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        res = am.fit(disp="off", options={"maxiter": 2000})
-        info["fit_warnings"] = [str(x.message) for x in w]
-    info.update({"params": {k: float(v) for k, v in res.params.items()},
-                 "loglikelihood": float(res.loglikelihood), "convergence_flag": int(res.convergence_flag),
-                 "converged": bool(res.convergence_flag == 0)})
-    if not info["converged"]:
-        # report the failure; do not silently substitute another model
-        return pd.Series(np.nan, index=r.index, name="GARCH"), info
-    full = arch_model(rv, mean="Constant", vol="GARCH", p=p, q=q, dist=dist, rescale=False)
-    fixed = full.fix(res.params)
-    fc = fixed.forecast(horizon=horizon, start=rv.index[0], reindex=False)
-    v = fc.variance / 10000.0
-    sig = np.sqrt(ann / horizon * v.sum(axis=1))
-    out = pd.Series(np.nan, index=r.index, name="GARCH")
-    out.loc[sig.index] = sig.to_numpy()
-    info["persistence_alpha_plus_beta"] = float(res.params.get("alpha[1]", np.nan) + res.params.get("beta[1]", np.nan))
+
+def _five_day_vol(res, horizon: int, ann: int) -> float:
+    f = res.forecast(horizon=horizon, reindex=False)
+    v = f.variance.to_numpy()[-1] / 10000.0
+    return float(np.sqrt(ann / horizon * v.sum()))
+
+
+def select_order(x: np.ndarray, ps, qs) -> tuple[int, int, list]:
+    grid = []
+    for p in ps:
+        for q in qs:
+            try:
+                r = _fit(x, p, q)
+                grid.append({"p": p, "q": q, "aic": float(r.aic), "converged": int(r.convergence_flag) == 0})
+            except Exception as e:                       # noqa: BLE001 - record and skip
+                grid.append({"p": p, "q": q, "aic": np.inf, "error": str(e)[:80]})
+    ok = [g for g in grid if g.get("converged") and np.isfinite(g["aic"])] or grid
+    best = min(ok, key=lambda g: g["aic"])
+    return best["p"], best["q"], grid
+
+
+def garch_window(panel: pd.DataFrame, w, cfg: dict) -> tuple[pd.Series, dict]:
+    """Order by AIC on the training block; validation forecasts filtered with the training parameters;
+    test forecasts re-estimated every day on the latest (train+validation)-length window [RS24]."""
+    from arch import arch_model
+    h, ann = cfg["target"]["horizon"], cfg["target"]["annualization"]
+    g = cfg["baselines"]["garch"]
+    r = panel["r_ref"].to_numpy() * 100.0
+    tr = r[w.train[0]:w.train[-1] + 1]
+    p, q, grid = select_order(tr, g["p"], g["q"])
+    res = _fit(tr, p, q)
+    out = pd.Series(np.nan, index=panel.index, name="GARCH")
+    # validation: fixed training parameters, filtered forward
+    seg = r[w.train[0]:w.val[-1] + 1]
+    fixed = arch_model(seg, mean="Constant", vol="GARCH", p=p, q=q, dist="normal", rescale=False).fix(res.params)
+    fc = fixed.forecast(horizon=h, start=0, reindex=False).variance.to_numpy() / 10000.0
+    vol = np.sqrt(ann / h * fc.sum(axis=1))
+    for t in w.val:
+        out.iloc[t] = vol[t - w.train[0]]
+    # test: daily re-estimation on a rolling window of the same length as train+validation
+    L = (w.val[-1] - w.train[0]) + 1
+    start = res.params.to_numpy()
+    fails = 0
+    for t in w.test:
+        x = r[max(0, t - L + 1):t + 1]
+        try:
+            rr = _fit(x, p, q, start=start)
+            start = rr.params.to_numpy()
+            out.iloc[t] = _five_day_vol(rr, h, ann)
+        except Exception:                                # noqa: BLE001
+            fails += 1
+    info = {"p": p, "q": q, "aic_grid": grid, "train_params": {k: float(v) for k, v in res.params.items()},
+            "test_refits": int(len(w.test)), "test_refit_failures": fails}
     return out, info
 
 
-def all_baselines(panel: pd.DataFrame, cfg: dict) -> tuple[pd.DataFrame, dict]:
-    b = cfg["baselines"]
+# ------------------------------------------------------------------ HAR [C09] and HAR-IV [BCN11]
+def har_design(panel: pd.DataFrame, ann: int, iv: bool) -> pd.DataFrame:
+    r2 = panel["r_ref"] ** 2 * ann
+    X = pd.DataFrame({"const": 1.0, "rv_d": r2, "rv_w": r2.rolling(5).mean(), "rv_m": r2.rolling(22).mean()}, index=panel.index)
+    if iv:
+        X["iv"] = (panel["vix"] / 100.0) ** 2
+    return X
+
+
+def har_window(panel: pd.DataFrame, w, cfg: dict, iv: bool) -> tuple[pd.Series, dict]:
+    """OLS of next-5-day annualized variance (y^2) on HAR terms, estimated on the training block only."""
     ann = cfg["target"]["annualization"]
-    r = panel["r_ref"].to_numpy(float)
-    valid = panel["ret_valid"].to_numpy(bool)
-    hv = hv_forecast(np.nan_to_num(r), valid, b["hv_window"], ann)
-    ew, skipped = ewma_forecast(np.nan_to_num(r), valid, b["ewma_lambda"], b["ewma_init_returns"], ann)
-    g, ginfo = garch_forecast(panel["r_ref"], panel["ret_valid"], cfg["splits"]["train"]["end"],
-                              cfg["target"]["horizon"], ann, b["garch"]["p"], b["garch"]["q"], b["garch"]["dist"])
-    out = pd.DataFrame({"HV20": hv, "EWMA": ew, "GARCH": g.to_numpy()}, index=panel.index)
-    info = {"ewma_skipped_invalid_positions": skipped, "garch": ginfo}
-    return out, info
+    X = har_design(panel, ann, iv)
+    y2 = panel["y"] ** 2
+    Xtr, ytr = X.iloc[w.train].to_numpy(), y2.iloc[w.train].to_numpy()
+    m = np.isfinite(Xtr).all(axis=1) & np.isfinite(ytr)
+    beta, *_ = np.linalg.lstsq(Xtr[m], ytr[m], rcond=None)
+    out = pd.Series(np.nan, index=panel.index, name="HAR_IV" if iv else "HAR")
+    idx = np.concatenate([w.val, w.test])
+    pred = X.iloc[idx].to_numpy() @ beta
+    floor = float(np.nanmin(ytr[m][ytr[m] > 0]))         # keep the variance positive (smallest training y^2)
+    out.iloc[idx] = np.sqrt(np.maximum(pred, floor))
+    return out, {"beta": dict(zip(X.columns, map(float, beta))), "floored": int((pred < floor).sum())}

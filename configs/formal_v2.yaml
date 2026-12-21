@@ -1,127 +1,101 @@
-# formal_v2 PRE-REGISTRATION — STATUS: DRAFT (not frozen)
-# Agreed with the author on 2026-12-21. Freeze = set status to FROZEN and commit BEFORE the first
-# formal run. After freeze nothing below may change; any deviation is logged as exploratory.
-# formal_v1 (configs/protocol.yaml, commit 892dcc7) stays frozen and is reported as the pilot study.
+# formal_v2 PRE-REGISTRATION
+# status DRAFT -> the pipeline refuses a formal run. Set FROZEN (and commit) only after the author confirms.
+# Every choice cites its source; DEVIATION marks a departure from the source and the reason.
 #
-# Design sources
-#   Main anchor (data, models, window scheme): Roszyk & Slepaczuk (2024), arXiv:2407.16780
-#   Portfolio use (volatility targeting):      Moreira & Muir (2017); Harvey et al. (2018)
-#   60/40 balanced benchmark:                   Ambachtsheer (1987); Brinson, Diermeier & Schlarbaum (1986)
-#   Purge/embargo for overlapping targets:      Lopez de Prado (2018)
+# Sources
+#   [RS24] Roszyk & Slepaczuk (2024) arXiv:2407.16780 — main anchor: data, LSTM inputs, windows, tuning, GARCH
+#   [MM17] Moreira & Muir (2017) JF — volatility-managed weight, cash leg at the risk-free rate
+#   [HV18] Harvey et al. (2018) JPM — volatility targeting of a 60/40 equity-bond portfolio
+#   [AM87] Ambachtsheer (1987) FAJ; [BDS86] Brinson, Diermeier & Schlarbaum (1986) FAJ — 60/40 balanced benchmark
+#   [LdP18] Lopez de Prado (2018) — purging overlapping labels
+#   [P11] Patton (2011) — QLIKE;  [DM95] Diebold & Mariano (1995);  [HLN97];  [HLN11] Hansen, Lunde & Nason (2011) MCS
+#   [C09] Corsi (2009) HAR;  [BCN11] Busch, Christensen & Nielsen (2011) HAR-IV
+#   [S13] Sarlin (2013); [HS17] Holopainen & Sarlin (2017) — early-warning loss, mu = 0.8
+#   [L99] Leland (1999) — no-trade band, trade to band edge;  [LW08] Ledoit & Wolf (2008) — Sharpe test
+#   [K95] Kupiec (1995); [C98] Christoffersen (1998);  [A19] Akiba et al. (2019) Optuna
+# formal_v1 (5-ETF pilot) is reproducible from commit 892dcc7.
 
-protocol_version: "spx-6040-v2-draft2"
+protocol_version: "spx-6040-v2"
 status: DRAFT
 
 data:
-  start: "2000-01-03"                # anchor paper sample start
-  end_inclusive: "2025-12-31"        # formal test ends here
-  holdout_2026: {start: "2026-01-02", end: "2026-11-30", use: "true out-of-sample check, opened once after formal test"}
-  price_source: yahoo_files          # browser-downloaded Yahoo chart JSON, adjusted close (total-return proxy)
-  tickers:
-    SPY: "SPDR S&P 500 ETF (traded asset, both arms)"
-    IEF: "iShares 7-10 Year Treasury Bond ETF (60/40 arm only; first common date detected from raw data)"
-    GSPC: "^GSPC price index (anchor-replication check of Y; not traded)"
-  vix_source: cboe                   # VIX_History.csv CLOSE
-  rf_source: french_daily            # cash leg earns daily RF; also used for Sharpe
-  trading_calendar: XNYS
-  checks: [duplicates, non_positive_prices, missing_sessions, extreme_return_flag_0.15, corporate_actions, vix_cboe_vs_yahoo]
+  start: "2000-01-03"            # [RS24] sample start; rows before are not used
+  test_end: "2025-12-31"         # last day whose return may enter a scored target
+  files:                         # browser-downloaded, placed in MyDrive/vix_term_project/input_files
+    SPY: volvix_yahoo_chart_SPY.json
+    IEF: volvix_yahoo_chart_IEF.json
+    GSPC: volvix_yahoo_chart_GSPC.json
+    VIX: VIX_History.csv
+    RF: F-F_Research_Data_Factors_daily.csv     # .csv or the original _CSV.zip
+  extreme_return_flag: 0.15      # flagged in the data report, never removed
 
-arms:
-  spy_cash:                          # PRIMARY
-    reference_weights: {SPY: 1.00}
-  b6040:                             # EXTENSION, same rules
-    reference_weights: {SPY: 0.60, IEF: 0.40}   # capital weights (Harvey et al. use risk weights with futures; deviation stated)
+arms:                            # same rules in both arms
+  b6040:                         # PORTFOLIO in the title: [HV18] 60/40 equity-bond; capital weights [AM87][BDS86]
+    weights: {SPY: 0.60, IEF: 0.40}   # DEVIATION from [HV18] risk weights (needs leverage with futures)
+  spy:                           # replication arm of [RS24]: the market VIX measures
+    weights: {SPY: 1.00}
 
-target:                              # one Y per arm, on the FIXED-weight reference portfolio (never the managed one)
-  horizon: 5                         # returns t+1 .. t+5
+target:                          # project rule: forward 5-day sample SD x sqrt(252) of the FIXED-weight reference
+  horizon: 5                     # DEVIATION from [RS24] (backward 22-day SD at t+1, overlaps the inputs)
   ddof: 1
   annualization: 252
-  log_epsilon: 1.0e-6
 
-pre_estimation_diagnostics:          # training window only, reported, not used for model choice except GARCH order rule
-  tests: [jarque_bera, ljung_box_r, ljung_box_r2, arch_lm_5_10, adf, pp, kpss, zivot_andrews, gph_d]
+features:                        # [RS24] Table 1
+  lookback: 22                   # [RS24] "lookback period of 22-time steps"
+  vol_window: 22                 # [RS24] 22-day rolling SD = "lagged volatility"
+  model_A: [log_returns, lagged_vol]
+  model_B: [log_returns, lagged_vol, vix_close]   # [RS24] VIX close; only difference between A and B
+  scaler: minmax                 # [RS24] Min-Max fitted on the current training segment
 
-features:                            # follows the anchor unless marked DEVIATION
-  lookback: 22                       # anchor: "lookback period of 22-time steps"
-  model_A: [log_returns, lagged_vol_22d]                   # anchor LSTM inputs (log returns + lagged volatility)
-  model_B: [log_returns, lagged_vol_22d, vix_close]        # anchor VIX model adds VIX close prices; nothing else differs
-  vix_timing: close_t                # VIX close of day t, known before the post-close decision (anchor does not state timing)
-  scaler: minmax                     # anchor: Min-Max, fitted on the current training segment
-
-splits:                              # anchor scheme + purge/embargo for the 5-day target
-  scheme: rolling
-  train_days: 3024                   # 12 x 252 (anchor)
-  validation_days: 756               # 3 x 252 (anchor)
-  refit_every_days: 252              # anchor: "typical number of trading days in a year"
-  purge_days: 5                      # = target horizon; anchor has none because its target is t+1
-  embargo_days: 5
-  first_test_origin: rule            # first origin after train+validation+purges; spy_cash expected ~ Feb 2015 (anchor: 2015-02-13)
-  test_end: "2025-12-31"
-  report_common_period_across_arms: true
+splits:                          # [RS24] 3.2.2
+  train: 3024                    # 12 x 252
+  validation: 756                # 3 x 252
+  test: 252                      # refit every 252 observations
+  purge: 5                       # [LdP18]; = horizon. DEVIATION: [RS24] has none (its target is one day)
 
 baselines:
-  hv_window: 20
-  ewma_lambda: 0.94
-  garch: {select: aic, p: [1, 2, 3, 4], q: [1, 2, 3, 4], dist: normal, refit: daily_rolling}   # anchor: AIC over orders up to 4, re-estimated each step
-  har: {lags: [1, 5, 22], proxy: daily_squared_returns}    # Corsi (2009)
-  har_iv: {add: log_vix_lag1}                              # Busch, Christensen & Nielsen (2011)
+  hv_window: 22                  # same window as the anchor's lagged volatility
+  ewma_lambda: 0.94              # RiskMetrics
+  garch: {p: [1, 2, 3, 4], q: [1, 2, 3, 4], select: aic, dist: normal,
+          refit: daily_test_rolling}   # [RS24] AIC order choice, re-estimated with the latest data each step.
+                                       # DEVIATION: order chosen once per window (daily choice = ~86k fits)
+  har: true                      # [C09] daily / weekly / monthly squared-return averages
+  har_iv: true                   # [BCN11] + implied variance (VIX/100)^2
 
-models:
-  lstm: {tuned: true}                # anchor final: 2 LSTM layers x 128, tanh, dropout 0.1
-  transformer: {tuned: true}         # EXTENSION (Vaswani et al. 2017); same budget and search procedure as LSTM
-
-training:
-  loss: mse                          # anchor: MSE on the volatility level (also removes formal_v1's log-target Jensen bias)
+lstm:
+  output: softplus               # DEVIATION: [RS24] ReLU; softplus keeps forecasts > 0 (QLIKE, VaR need it)
+  loss: mse                      # [RS24]
   optimizer: adam
-  batch_size: 64                     # anchor
+  batch_size: 64                 # [RS24]
+  max_epochs: 100                # [RS24]
+  patience: 10                   # [RS24]
+  seeds: [11, 22, 33]            # [RS24] 3 executions per trial
   tuning:
-    method: optuna_tpe               # DEVIATION: anchor used random search; Optuna requested by the advisor (Akiba et al. 2019)
-    trials: 50                       # anchor: 50 trials
-    where: first_window_validation_only                   # anchor tunes once on the first in-sample block
-    space: {layers: [1, 2, 3], units: [32, 64, 128], dropout: [0.0, 0.1, 0.2, 0.3], learning_rate: [1.0e-4, 1.0e-3, 1.0e-2]}   # anchor search dimensions
-    shared_by_A_and_B: true
-  seeds: [11, 22, 33]                # anchor: 3 executions per trial
-  max_epochs: 100                    # anchor
-  patience: 10                       # anchor
-  ensemble: mean_log_vol_over_seeds
-  deterministic: true
+    method: optuna_tpe           # DEVIATION: [RS24] random search; Optuna requested by the advisor [A19]
+    trials: 50                   # [RS24]
+    where: first_window_spy      # [RS24] tunes once on the first in-sample block; shared by A, B and both arms
+    space: {layers: [1, 2, 3], units: [32, 64, 128], dropout: [0.0, 0.1, 0.2, 0.3],
+            learning_rate: [0.0001, 0.001, 0.01]}   # [RS24] search dimensions
 
 evaluation:
-  layer1_forecast:
-    primary_loss: qlike              # robust to noisy proxies (Patton 2011)
-    secondary: [mse_variance, log_rmse, mae]
-    diebold_mariano: {hac_lag: 4, hln_correction: true}
-    model_confidence_set: {loss: qlike, alpha: 0.10}
-    multiple_testing: holm           # over the B-vs-A pairs
-    bootstrap: {block_length: 20, reps: 1000, seed: 2026}
-  layer2_risk:
-    var: {levels: [0.95, 0.99], horizon_days: 1, dist: normal}
-    tests: [kupiec_pof, christoffersen_cc]
-    alerts:
-      tau: training_window_p90_of_y        # percentile-based stress regime (empirical 90th percentile, e.g. arXiv:2604.23315),
-                                           # estimated on the training window only to avoid look-ahead
-      tau_sensitivity: [0.80, 0.95]
-      cutoff_rule: policymaker_loss_on_validation   # L(mu) = mu*T1*P1 + (1-mu)*T2*P2 (Sarlin 2013; Holopainen & Sarlin 2017)
-      mu: 0.8                                       # Holopainen & Sarlin benchmark: missing a crisis costs more than a false alarm
-      mu_sensitivity: [0.5]
-      metrics: [recall, precision, f1, average_precision, confusion_matrix]
+  primary_loss: qlike            # [P11]
+  dm: {hac_lag: 4}               # [DM95] + [HLN97]; lag = horizon - 1
+  mcs: {alpha: 0.10, block: 20, reps: 1000, seed: 2026}   # [HLN11], on QLIKE
+  bootstrap: {block: 20, reps: 1000, seed: 2026}
+  var_levels: [0.95, 0.99]       # 1-day Gaussian VaR, [K95] + [C98]
+  alerts:
+    tau_quantile: 0.90           # empirical 90th percentile of training-window Y (no look-ahead)
+    tau_sensitivity: [0.80, 0.95]
+    mu: 0.8                      # [HS17] benchmark preference
+    mu_sensitivity: [0.5]
 
-portfolio:                           # single mechanism (formal_v1 alert switching is superseded)
-  rule: volatility_targeting
-  weight_formula: "w_t = min(1, sigma_target / yhat_t)"   # scales every risky asset by w_t; remainder in cash at RF
-  sigma_target: train_window_unconditional_vol   # ann. SD of reference daily returns in the current 12-year training window
-                                                 # = Moreira & Muir (2017) 'same unconditional vol' rule, estimated in real time
-                                                 # with past data only (Liu, Tang & Zhou 2019; Cederburg et al. 2020)
-  sigma_target_sensitivity: [fixed_0.10, median_y_of_training_window]
-  leverage: none
-  monitoring: daily                  # move-based rather than time-based rebalancing (Leland 1999; Holden & Holden 2013)
-  no_trade_band: 0.05                # trade only if |w* - w_held| > 5 percentage points
-  trade_to: band_edge                # optimal under proportional costs: trade to the nearest band edge
-  signal_delay_days: 1               # forecast after close t, trade at close t+1
-  cost_bps_per_side_base: 15         # Thai broker commission + 7% VAT + half-spread + SEC fee
-  cost_bps_sensitivity: [5, 10, 20, 30]
-  report_break_even_cost: true
-  benchmarks: [buy_and_hold_reference, static_at_mean_validation_weight]
-  metrics: [net_cagr, ann_vol, sharpe, max_drawdown, turnover, cumulative_cost]
-  sharpe_test: ledoit_wolf_2008
-  sensitivity: {no_trade_band: [0.0, 0.10, 0.20], trade_to: [target], time_based_every_days: [5]}
+portfolio:
+  sigma_target: train_window_vol # ann. SD of reference returns in the window's training segment ([MM17], past data only)
+  max_weight: 1.0                # w = min(1, sigma_target / yhat): no leverage
+  cash: rf                       # [MM17]
+  band: 0.05                     # [L99] daily monitoring, trade only outside the band
+  trade_to: band_edge            # [L99]
+  signal_delay: 1                # forecast after close t, trade at close t+1
+  cost_bps: 15                   # Thai broker commission + 7% VAT (+ spread, SEC fee)
+  cost_sensitivity: [5, 10, 20, 30]
+  band_sensitivity: [0.0, 0.10, 0.20]

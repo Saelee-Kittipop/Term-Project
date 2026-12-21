@@ -12,7 +12,4 @@ __pycache__/
 .DS_Store
 *.tmp
 
-# thesis build outputs
-reports/thesis/figs/
-reports/thesis/out/
 *.docx

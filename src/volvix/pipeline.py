@@ -1,403 +1,336 @@
-"""Stage orchestration. Every stage reads/writes files under one run directory, so the pipeline is resumable.
+"""formal_v2 pipeline: data -> diagnostics -> tuning -> rolling forecasts -> evaluation -> backtest -> figures.
 
-Stages (in order): data -> baselines -> train -> freeze -> test -> backtest -> figures -> report
-`smoke` runs (configs/smoke.yaml) may run data/baselines/train/freeze(validation only) but never test.
+Every stage writes to <root>/runs/<run>/ and skips work already on disk, so a Colab disconnect only loses the
+window in progress.
 """
 from __future__ import annotations
 
-import shutil
+import hashlib
+import json
+import platform
+import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import yaml
 
-from . import backtest as bt
-from .baselines import all_baselines
-from .config import config_hash, weights_vector
-from .data.clean import clean_snapshot
-from .data.dataset import build_samples, save_dataset_artifacts
-from .data.download import create_snapshot, latest_snapshot, verify_snapshot
-from .data.synthetic import make_synthetic_snapshot
-from .evaluation import (alert_metrics, diebold_mariano, forecast_metrics, loss_series, paired_block_bootstrap,
-                         select_cutoff, tau_from_train, var_backtest)
-from .io_utils import (RunManifest, environment_info, pip_freeze, read_json, sha256_file, utc_now, write_csv,
-                       write_json)
-from .training import (ARCHS, FEATURE_SETS, MODEL_CODES, ensemble_predict_log, ensemble_runs, fit_scalers,
-                       grid_summary, load_split_arrays, run_grid, select_configs, to_vol, windows_for_positions)
+from . import baselines as B
+from . import data as D
+from . import evaluate as E
+from . import lstm as N
+from .windows import check_no_overlap, eligible_origins, make_windows
 
-BASELINES = ("HV20", "EWMA", "GARCH")
-DL_MODELS = ("L_R", "L_RV", "T_R", "T_RV")
-ALL_MODELS = BASELINES + DL_MODELS
-CODE_TO_ARCH_FS = {v: k for k, v in MODEL_CODES.items()}
+BASE_MODELS = ["HV", "EWMA", "GARCH", "HAR", "HAR_IV"]
+DL_MODELS = ["LSTM_A", "LSTM_B"]
+MODELS = BASE_MODELS + DL_MODELS
+VIX_PAIRS = [("LSTM_B", "LSTM_A"), ("HAR_IV", "HAR")]
 
 
-class Paths:
-    def __init__(self, root: str | Path, run_name: str):
-        self.root = Path(root)
-        self.data_dir = self.root / "data"
-        self.run = self.root / "runs" / run_name
-        for name in ["processed", "dataset", "scalers", "baselines", "training", "frozen", "validation", "test",
-                     "backtest", "figures", "reports", "environment"]:
-            setattr(self, name, self.run / name)
-
-    def mkdirs(self):
-        for v in vars(self).values():
-            if isinstance(v, Path) and v != self.root and v != self.data_dir:
-                v.mkdir(parents=True, exist_ok=True)
+def _json(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
 
 
-def _load(paths: Paths):
-    panel = pd.read_parquet(paths.processed / "panel.parquet")
-    samples = pd.read_parquet(paths.dataset / "samples.parquet")
-    return panel, samples
+def load_config(path: str, override: str | None = None) -> dict:
+    cfg = yaml.safe_load(Path(path).read_text())
+    if override:
+        def merge(a, b):
+            for k, v in b.items():
+                a[k] = merge(a.get(k, {}), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+            return a
+        cfg = merge(cfg, yaml.safe_load(Path(override).read_text()))
+    return cfg
 
 
-def init_run(cfg: dict, paths: Paths) -> RunManifest:
-    paths.mkdirs()
-    frozen_cfg = paths.run / "config_frozen.yaml"
-    if frozen_cfg.exists():
-        old = yaml.safe_load(frozen_cfg.read_text())
-        if config_hash(old) != config_hash(cfg):
-            raise RuntimeError("config differs from the one frozen for this run directory; use a new run name")
-    else:
-        frozen_cfg.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
-    m = RunManifest(paths.run / "run_manifest.json")
-    m.set(run_dir=str(paths.run), run_kind=cfg.get("run_kind", "formal"), config_hash=config_hash(cfg),
-          config_sha256=sha256_file(frozen_cfg), seeds=cfg["training"]["seeds"], environment=environment_info())
-    pip_freeze(paths.environment / "pip_freeze.txt")
-    write_json(paths.environment / "environment.json", environment_info())
-    return m
+class Run:
+    def __init__(self, cfg: dict, root: str, name: str, inputs: str, exploratory: bool = False, log=print):
+        self.cfg, self.inputs, self.log = cfg, Path(inputs), log
+        self.dir = Path(root) / "runs" / name
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if cfg.get("status") != "FROZEN" and not exploratory:
+            raise SystemExit("Config status is not FROZEN. Freeze configs/formal_v2.yaml first, or pass --exploratory.")
+        self.label = "FORMAL" if cfg.get("status") == "FROZEN" and not exploratory else "EXPLORATORY"
+        self.arms = list(cfg["arms"])
+        self.panels, self.windows = {}, {}
 
+    # ------------------------------------------------------------------ stage: data
+    def stage_data(self):
+        cfg = self.cfg
+        man = {"label": self.label, "protocol_version": cfg["protocol_version"], "status": cfg.get("status"),
+               "config_sha256": hashlib.sha256(yaml.safe_dump(cfg, sort_keys=True).encode()).hexdigest(),
+               "inputs": D.input_manifest(cfg, self.inputs), "python": platform.python_version(),
+               "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        try:
+            man["git_commit"] = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                                               cwd=Path(__file__).parent).stdout.strip()
+        except Exception:                                      # noqa: BLE001
+            man["git_commit"] = None
+        import torch
+        man["torch"], man["cuda"] = torch.__version__, torch.cuda.is_available()
+        missing = [k for k, v in man["inputs"].items() if not v["exists"] and k != "GSPC"]
+        if missing:
+            raise SystemExit(f"Missing input files: {missing} in {self.inputs}")
+        _json(self.dir / "manifest.json", man)
+        (self.dir / "config_used.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
+        reports = {}
+        L = cfg["features"]["lookback"]
+        sp = cfg["splits"]
+        for arm in self.arms:
+            p, rep = D.build_panel(cfg, self.inputs, arm)
+            (self.dir / "data").mkdir(exist_ok=True)
+            p.to_parquet(self.dir / "data" / f"{arm}_panel.parquet")
+            org = eligible_origins(p, L, cfg["data"]["test_end"])
+            ws = make_windows(org, sp["train"], sp["validation"], sp["test"], sp["purge"])
+            for w in ws:
+                check_no_overlap(w, p, cfg["target"]["horizon"])
+            self.panels[arm], self.windows[arm] = p, ws
+            rep["eligible_origins"] = int(len(org))
+            rep["windows"] = [w.summary(p.index) for w in ws]
+            reports[arm] = rep
+            self.log(f"[data] {arm}: {rep['first_date']}..{rep['last_date']} rows={rep['rows']} windows={len(ws)} "
+                     f"test {ws[0].summary(p.index)['test'][0]}..{ws[-1].summary(p.index)['test'][1]}")
+        if "spy" in self.panels:
+            reports["gspc_replication_check"] = D.gspc_check(cfg, self.inputs, self.panels["spy"])
+        _json(self.dir / "data" / "data_report.json", reports)
+        return reports
 
-# ------------------------------------------------------------------------------------------ data
-def stage_data(cfg, paths: Paths, snapshot: str = "latest", manual_dir=None, log=print) -> dict:
-    m = init_run(cfg, paths)
-    if m.completed("data") and (paths.dataset / "samples.parquet").exists():
-        # never rebuild data/scalers under existing checkpoints; use a new run name for new data
-        log("[data] already completed for this run - skipped (use a new --run-name to rebuild)")
-        return {"skipped": True}
-    with m.stage("data") as st:
-        if snapshot == "new":
-            snap = create_snapshot(cfg, paths.data_dir, manual_dir=manual_dir)
-        elif snapshot.startswith("files:"):
-            from .data.from_files import create_snapshot_from_files
-            snap = create_snapshot_from_files(cfg, paths.data_dir, snapshot.split(":", 1)[1])
-        elif snapshot == "synthetic":
-            snap = paths.data_dir / "raw" / "SYNTHETIC"
-            if not (snap / "snapshot_metadata.json").exists():
-                snap = make_synthetic_snapshot(cfg, paths.data_dir)
-        elif snapshot == "latest":
-            snap = latest_snapshot(paths.data_dir)
-            if snap is None:
-                snap = create_snapshot(cfg, paths.data_dir, manual_dir=manual_dir)
-        else:
-            snap = paths.data_dir / "raw" / snapshot
-        meta = verify_snapshot(snap)
-        if cfg.get("run_kind") == "formal" and meta.get("SYNTHETIC"):
-            raise RuntimeError("formal runs must use a real data snapshot, not SYNTHETIC")
-        log(f"[data] snapshot {snap.name} verified ({len(meta['files'])} files)")
-        summary = clean_snapshot(cfg, snap, paths.processed)
-        panel = pd.read_parquet(paths.processed / "panel.parquet")
-        samples = build_samples(panel, cfg)
-        res = save_dataset_artifacts(samples, panel, cfg, paths.dataset)
-        scalers = fit_scalers(panel, samples, cfg, paths.scalers)
-        from .reporting import data_quality_report_th
-        data_quality_report_th(paths, cfg)
-        hashes = {"snapshot_id": snap.name, "snapshot_synthetic": bool(meta.get("SYNTHETIC", False)),
-                  "snapshot_files_sha256": {k: v["sha256"] for k, v in meta["files"].items()},
-                  "panel_sha256": sha256_file(paths.processed / "panel.parquet"),
-                  "samples_sha256": sha256_file(paths.dataset / "samples.parquet")}
-        m.set(data=hashes)
-        st.extra.update({"alignment_checks_all_passed": res["alignment_checks_all_passed"], **hashes})
-        if not res["alignment_checks_all_passed"]:
-            raise RuntimeError(f"alignment checks failed: {res['failed_checks']} - do not train")
-    return {"quality": summary, "split": res, "scalers": scalers}
+    # ------------------------------------------------------------------ stage: diagnostics (training block of window 0)
+    def stage_diagnostics(self):
+        from arch.unitroot import ADF, KPSS, PhillipsPerron, ZivotAndrews
+        from scipy import stats
+        from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
+        out = {}
+        for arm in self.arms:
+            p, w = self.panels[arm], self.windows[arm][0]
+            seg = p.iloc[w.train[0]:w.train[-1] + 1]
+            series = {"r_ref": seg["r_ref"], "log_y": np.log(seg["y"]), "lagged_vol": seg["lagged_vol"],
+                      "vix": seg["vix"], "dlog_vix": np.log(seg["vix"]).diff()}
+            rows = []
+            for k, s in series.items():
+                s = s.dropna()
+                rows.append({"series": k, "n": len(s), "ADF_p": ADF(s, trend="c", method="aic").pvalue,
+                             "PP_p": PhillipsPerron(s, trend="c").pvalue, "KPSS_p": KPSS(s, trend="c").pvalue,
+                             "ZA_p": ZivotAndrews(s, trend="c", method="aic").pvalue})
+            st = pd.DataFrame(rows)
+            (self.dir / "diagnostics").mkdir(exist_ok=True)
+            st.to_csv(self.dir / "diagnostics" / f"{arm}_stationarity_train_w0.csv", index=False)
+            r = seg["r_ref"].dropna() * 100
+            lb = acorr_ljungbox(r, lags=[10], return_df=True)
+            lb2 = acorr_ljungbox(r ** 2, lags=[10], return_df=True)
+            out[arm] = {"n": int(len(r)), "jarque_bera_p": float(stats.jarque_bera(r).pvalue),
+                        "excess_kurtosis": float(stats.kurtosis(r)), "skew": float(stats.skew(r)),
+                        "ljung_box_r_10_p": float(lb.lb_pvalue.iloc[0]), "ljung_box_r2_10_p": float(lb2.lb_pvalue.iloc[0]),
+                        "arch_lm_5_p": float(het_arch(r - r.mean(), nlags=5)[1])}
+            self.log(f"[diag] {arm}: ARCH-LM p={out[arm]['arch_lm_5_p']:.3g}, excess kurtosis={out[arm]['excess_kurtosis']:.2f}")
+        _json(self.dir / "diagnostics" / "pre_garch.json", out)
+        return out
 
+    # ------------------------------------------------------------------ stage: tuning (once, first window of the spy arm)
+    def stage_tune(self):
+        f = self.dir / "tuning" / "optuna.json"
+        if f.exists():
+            self.hp = json.loads(f.read_text())["best_params"]
+            self.log(f"[tune] reuse {self.hp}")
+            return self.hp
+        arm = "spy" if "spy" in self.arms else self.arms[0]
+        assets = list(self.cfg["arms"][arm]["weights"])
+        t0 = time.time()
+        res = N.tune(self.panels[arm], self.windows[arm][0], assets, self.cfg, log=self.log)
+        res["seconds"] = time.time() - t0
+        res["arm"], res["device"] = arm, str(N.DEVICE)
+        _json(f, res)
+        self.hp = res["best_params"]
+        self.log(f"[tune] best {self.hp} val_mse={res['best_value']:.6g} ({res['seconds']/60:.1f} min)")
+        return self.hp
 
-# ------------------------------------------------------------------------------------------ baselines
-def stage_baselines(cfg, paths: Paths, log=print) -> dict:
-    m = RunManifest(paths.run / "run_manifest.json")
-    if m.completed("baselines") and (paths.baselines / "baseline_forecasts.parquet").exists():
-        log("[baselines] already completed for this run - skipped")
-        return read_json(paths.baselines / "baseline_info.json")
-    with m.stage("baselines") as st:
-        panel, _ = _load(paths)
-        fc, info = all_baselines(panel, cfg)
-        fc.to_parquet(paths.baselines / "baseline_forecasts.parquet")
-        write_csv(paths.baselines / "baseline_forecasts.csv", fc.reset_index())
-        write_json(paths.baselines / "baseline_info.json", info)
-        st.extra["garch_converged"] = info["garch"]["converged"]
-        log(f"[baselines] GARCH converged={info['garch']['converged']} params={info['garch'].get('params')}")
-    return info
+    # ------------------------------------------------------------------ stage: rolling forecasts
+    def stage_forecast(self):
+        cfg = self.cfg
+        L, ann = cfg["features"]["lookback"], cfg["target"]["annualization"]
+        for arm in self.arms:
+            p = self.panels[arm]
+            assets = list(cfg["arms"][arm]["weights"])
+            hv = B.hv(p, cfg["baselines"]["hv_window"], ann)
+            ew = B.ewma(p, cfg["baselines"]["ewma_lambda"], ann)
+            for w in self.windows[arm]:
+                f = self.dir / "forecasts" / f"{arm}_w{w.k:02d}.parquet"
+                if f.exists():
+                    continue
+                t0 = time.time()
+                rows = np.concatenate([w.val, w.test])
+                out = pd.DataFrame({"split": ["val"] * len(w.val) + ["test"] * len(w.test), "window": w.k,
+                                    "y": p["y"].iloc[rows].to_numpy(), "y_end": p["y_end"].iloc[rows].to_numpy()},
+                                   index=p.index[rows])
+                out["HV"], out["EWMA"] = hv.iloc[rows].to_numpy(), ew.iloc[rows].to_numpy()
+                g, ginfo = B.garch_window(p, w, cfg)
+                out["GARCH"] = g.iloc[rows].to_numpy()
+                for iv, name in ((False, "HAR"), (True, "HAR_IV")):
+                    s, _ = B.har_window(p, w, cfg, iv)
+                    out[name] = s.iloc[rows].to_numpy()
+                info = {"garch": ginfo, "lstm": {}}
+                for m in ("A", "B"):
+                    X, Y, scal = N.window_arrays(p, w, assets, m, L)
+                    preds = []
+                    for seed in cfg["lstm"]["seeds"]:
+                        (pv, pt), fi = N.fit_predict(X["train"], Y["train"], X["val"], Y["val"], [X["val"], X["test"]],
+                                                     self.hp, seed, cfg)
+                        preds.append(np.concatenate([pv, pt]))
+                        out[f"LSTM_{m}_s{seed}"] = preds[-1]
+                        info["lstm"][f"{m}_s{seed}"] = fi
+                    out[f"LSTM_{m}"] = np.mean(preds, axis=0)
+                    info["lstm"][f"{m}_scaler"] = scal
+                f.parent.mkdir(exist_ok=True)
+                out.to_parquet(f)
+                _json(self.dir / "forecasts" / f"{arm}_w{w.k:02d}_info.json", info)
+                self.log(f"[forecast] {arm} window {w.k}: GARCH({ginfo['p']},{ginfo['q']}) "
+                         f"{(time.time()-t0)/60:.1f} min")
 
+    def _collect(self, arm: str) -> pd.DataFrame:
+        fs = sorted((self.dir / "forecasts").glob(f"{arm}_w*.parquet"))
+        return pd.concat([pd.read_parquet(f) for f in fs])
 
-# ------------------------------------------------------------------------------------------ train
-def stage_train(cfg, paths: Paths, max_runs=None, only=None, log=print) -> pd.DataFrame:
-    m = RunManifest(paths.run / "run_manifest.json")
-    with m.stage("train") as st:
-        panel, samples = _load(paths)
-        grid = run_grid(panel, samples, cfg, paths.training, paths.scalers, only=only, max_runs=max_runs, log=log)
-        st.extra.update({"runs_completed": int((grid["status"] == "completed").sum()), "runs_total": int(len(grid))})
-    return grid
+    # ------------------------------------------------------------------ stage: evaluation (layers 1 and 2)
+    def stage_evaluate(self):
+        cfg, ev = self.cfg, self.cfg["evaluation"]
+        res_dir = self.dir / "results"
+        res_dir.mkdir(exist_ok=True)
+        summary = {}
+        pvals_vix = {}
+        for arm in self.arms:
+            p, fc = self.panels[arm], self._collect(arm)
+            te = fc[fc["split"] == "test"]
+            te = te[~te.index.duplicated()]
+            y = te["y"].to_numpy()
+            F = te[MODELS]
+            mt = E.metrics_table(y, F)
+            mt.to_csv(res_dir / f"T1_{arm}_accuracy.csv", index=False)
+            Ls = {m: E.losses(y, F[m]) for m in MODELS}
+            dm_rows = []
+            pairs = VIX_PAIRS + [(d, b) for d in DL_MODELS for b in BASE_MODELS]
+            for a, b in pairs:
+                for loss in ("qlike", "se_var", "log_se"):
+                    r = E.diebold_mariano(Ls[a][loss], Ls[b][loss], cfg["target"]["horizon"], ev["dm"]["hac_lag"])
+                    ci = E.block_bootstrap_ci(Ls[a][loss] - Ls[b][loss], **ev["bootstrap"]) if (a, b) in VIX_PAIRS else {}
+                    dm_rows.append({"arm": arm, "model": a, "vs": b, "loss": loss, **r, **ci})
+                    if (a, b) in VIX_PAIRS and loss == ev["primary_loss"]:
+                        pvals_vix[f"{arm}:{a}-{b}"] = r["p_value"]
+            pd.DataFrame(dm_rows).to_csv(res_dir / f"T2_{arm}_diebold_mariano.csv", index=False)
+            mcs = E.model_confidence_set(pd.DataFrame({m: Ls[m]["qlike"] for m in MODELS}), **ev["mcs"])
+            mcs.to_csv(res_dir / f"T3_{arm}_mcs_qlike.csv", index=False)
+            # per test window (changing market conditions)
+            pw = []
+            for k, g in te.groupby("window"):
+                row = {"window": int(k), "start": str(g.index.min().date()), "end": str(g.index.max().date()),
+                       "mean_y_pp": float(g["y"].mean() * 100)}
+                for m in MODELS:
+                    row[m] = float(E.losses(g["y"], g[m])["qlike"].mean())
+                pw.append(row)
+            pd.DataFrame(pw).to_csv(res_dir / f"T4_{arm}_qlike_by_window.csv", index=False)
+            # VaR (1-day, next-day reference return)
+            r_next = p["r_ref"].shift(-1).reindex(te.index).to_numpy()
+            vt = E.var_table(F, r_next, ev["var_levels"], cfg["target"]["annualization"])
+            vt.to_csv(res_dir / f"T5_{arm}_var.csv", index=False)
+            # early warning
+            al = []
+            for q in [ev["alerts"]["tau_quantile"]] + ev["alerts"]["tau_sensitivity"]:
+                for mu in [ev["alerts"]["mu"]] + ev["alerts"]["mu_sensitivity"]:
+                    if q != ev["alerts"]["tau_quantile"] and mu != ev["alerts"]["mu"]:
+                        continue
+                    for m in MODELS:
+                        H, A, S = [], [], []
+                        for w in self.windows[arm]:
+                            tau = float(np.quantile(p["y"].iloc[w.train], q))
+                            g = fc[fc["window"] == w.k]
+                            gv, gt = g[g["split"] == "val"], g[g["split"] == "test"]
+                            cut = E.select_cutoff(gv[m].to_numpy(), gv["y"].to_numpy() > tau, mu)["cutoff"]
+                            H.append(gt["y"].to_numpy() > tau)
+                            A.append(gt[m].to_numpy() > cut)
+                            S.append(gt[m].to_numpy())
+                        al.append({"model": m, "tau_quantile": q, "mu": mu,
+                                   **E.alert_metrics(np.concatenate(H), np.concatenate(A), np.concatenate(S))})
+            alerts = pd.DataFrame(al)
+            alerts.to_csv(res_dir / f"T6_{arm}_alerts.csv", index=False)
+            summary[arm] = {"n_test": int(len(te)), "test_start": str(te.index.min().date()),
+                            "test_end": str(te.index.max().date()),
+                            "best_qlike": mt.sort_values("QLIKE").iloc[0]["model"],
+                            "mcs_members": mcs[mcs["in_mcs"]]["model"].tolist()}
+        hp = E.holm(pvals_vix)
+        pd.DataFrame([{"pair": k, "p_dm": pvals_vix[k], "p_holm": hp[k]} for k in pvals_vix]).to_csv(
+            res_dir / "T7_vix_ablation_holm.csv", index=False)
+        summary["vix_ablation_holm"] = hp
+        _json(res_dir / "summary_eval.json", summary)
+        self.log(f"[eval] {json.dumps(summary, default=str)[:600]}")
+        return summary
 
+    # ------------------------------------------------------------------ stage: backtest (layer 3)
+    def stage_backtest(self):
+        cfg, pc = self.cfg, self.cfg["portfolio"]
+        ann = cfg["target"]["annualization"]
+        res_dir = self.dir / "results"
+        out_rows, sens_rows = [], []
+        for arm in self.arms:
+            p, fc = self.panels[arm], self._collect(arm)
+            assets = list(cfg["arms"][arm]["weights"])
+            wts = [cfg["arms"][arm]["weights"][a] for a in assets]
+            te = fc[fc["split"] == "test"]
+            te = te[~te.index.duplicated()]
+            days = p.index[(p.index >= te.index.min()) & (p.index <= te.index.max())]
+            sig = pd.Series(np.nan, index=days)
+            for w in self.windows[arm]:
+                s = float(p["r_ref"].iloc[w.train[0]:w.train[-1] + 1].std(ddof=1) * np.sqrt(ann))
+                g = fc[fc["window"] == w.k]
+                sig.loc[sig.index.isin(g[g["split"] == "test"].index)] = s
+            sig = sig.ffill()
+            r_ref, rf = p["r_ref"].reindex(days).to_numpy(), p["rf"].reindex(days).fillna(0).to_numpy()
+            ar = p[[f"r_{a}" for a in assets]].reindex(days).to_numpy()
+            def run(yh, band=pc["band"], cost=pc["cost_bps"]):
+                return E.backtest(days, r_ref, rf, yh, sig.to_numpy(), band, cost, pc["max_weight"], ar, wts)
+            bh = run(sig.to_numpy())                                   # w = 1 every day
+            navs = {"BuyHold": bh}
+            for m in MODELS:
+                yh = te[m].reindex(days).to_numpy()
+                navs[m] = run(yh)
+                # static comparator: per window, the mean validation target weight held constant
+                st = np.full(len(days), np.nan)
+                for w in self.windows[arm]:
+                    g = fc[fc["window"] == w.k]
+                    gv, gt = g[g["split"] == "val"], g[g["split"] == "test"]
+                    sv = float(p["r_ref"].iloc[w.train[0]:w.train[-1] + 1].std(ddof=1) * np.sqrt(ann))
+                    wbar = float(np.mean(np.minimum(pc["max_weight"], sv / np.maximum(gv[m].to_numpy(), 1e-8))))
+                    st[np.isin(days, gt.index)] = sv / max(wbar, 1e-8)
+                navs[f"{m}_static"] = run(pd.Series(st, index=days).ffill().to_numpy())
+                for c in pc["cost_sensitivity"]:
+                    r_ = run(yh, cost=c)
+                    sens_rows.append({"arm": arm, "model": m, "cost_bps": c, "band": pc["band"],
+                                      **E.perf(r_["nav"], p["rf"], r_["w"], r_["cost"], c)})
+                for b in pc["band_sensitivity"]:
+                    r_ = run(yh, band=b)
+                    sens_rows.append({"arm": arm, "model": m, "cost_bps": pc["cost_bps"], "band": b,
+                                      **E.perf(r_["nav"], p["rf"], r_["w"], r_["cost"], pc["cost_bps"])})
+            ex_bh = bh["nav"].pct_change().dropna() - p["rf"].reindex(bh.index[1:]).fillna(0).to_numpy()
+            for k, r_ in navs.items():
+                row = {"arm": arm, "strategy": k, **E.perf(r_["nav"], p["rf"], r_["w"], r_["cost"], pc["cost_bps"])}
+                if k != "BuyHold":
+                    ex = r_["nav"].pct_change().dropna() - p["rf"].reindex(r_.index[1:]).fillna(0).to_numpy()
+                    row.update({f"vs_buyhold_{kk}": vv for kk, vv in E.sharpe_diff_test(ex.to_numpy(), ex_bh.to_numpy()).items()})
+                out_rows.append(row)
+            pd.concat({k: v for k, v in navs.items()}, axis=1).to_parquet(res_dir / f"{arm}_nav.parquet")
+        pd.DataFrame(out_rows).to_csv(res_dir / "T8_backtest.csv", index=False)
+        pd.DataFrame(sens_rows).to_csv(res_dir / "T9_backtest_sensitivity.csv", index=False)
+        self.log("[backtest] done")
 
-# ------------------------------------------------------------------------------------------ freeze
-def _dl_forecasts(cfg, selection, panel, positions, paths) -> tuple[dict, dict]:
-    eps = cfg["target"]["log_epsilon"]
-    ens, seeds = {}, {}
-    for code in DL_MODELS:
-        arch, fs = CODE_TO_ARCH_FS[code]
-        X = windows_for_positions(panel, cfg, fs, paths.scalers, positions)
-        z, per = ensemble_predict_log(cfg, selection, arch, fs, X, paths.training)
-        ens[code] = to_vol(z, eps)
-        for spec, zz in zip(ensemble_runs(cfg, selection, arch, fs), per):
-            seeds[f"{code}_s{spec.seed}"] = to_vol(zz, eps)
-    return ens, seeds
+    # ------------------------------------------------------------------ stage: figures
+    def stage_figures(self):
+        from .figures import make_all
+        make_all(self)
 
-
-def stage_freeze(cfg, paths: Paths, log=print) -> dict:
-    """Select configs, compute tau / validation forecasts / cutoffs / static-comparator weights, then freeze."""
-    m = RunManifest(paths.run / "run_manifest.json")
-    with m.stage("freeze") as st:
-        panel, samples = _load(paths)
-        grid = grid_summary(cfg, paths.training)
-        selection = select_configs(cfg, grid)
-        write_json(paths.frozen / "selection.json", selection)
-        if any(v["status"] != "selected" for v in selection.values()):
-            raise RuntimeError("grid incomplete - finish training before freezing")
-        tr = samples[samples["split"] == "train"]
-        va = samples[samples["split"] == "validation"]
-        tau = tau_from_train(tr["y"].to_numpy(), cfg["alerts"]["tau_quantile"])
-        base = pd.read_parquet(paths.baselines / "baseline_forecasts.parquet")
-        ens, seeds = _dl_forecasts(cfg, selection, panel, va["pos"].to_numpy(), paths)
-        vf = pd.DataFrame({"origin_date": va["origin_date"].to_numpy(), "target_end_date": va["target_end_date"].to_numpy(),
-                           "y": va["y"].to_numpy()})
-        for b in BASELINES:
-            vf[b] = base.loc[va["origin_date"], b].to_numpy()
-        for k, v in {**ens, **seeds}.items():
-            vf[k] = v
-        write_csv(paths.validation / "validation_forecasts.csv", vf)
-        y, h = vf["y"].to_numpy(), vf["y"].to_numpy() > tau
-        cut, rows = {}, []
-        for mname in ALL_MODELS:
-            f = vf[mname].to_numpy()
-            if not np.isfinite(f).all():
-                cut[mname] = {"cutoff": None, "rule": "unavailable (non-finite forecasts)", "q_val_alert_freq": None}
-                continue
-            c = select_cutoff(f, h, tau)
-            c["q_val_alert_freq"] = float((f > c["cutoff"]).mean())
-            cut[mname] = c
-            rows.append({"model": mname, "split": "validation", **forecast_metrics(y, f, cfg["target"]["log_epsilon"]),
-                         **{f"alert_{k}": v for k, v in alert_metrics(y, f, tau, c["cutoff"]).items()}})
-        write_csv(paths.validation / "validation_metrics.csv", pd.DataFrame(rows))
-        # per-seed validation metrics (no seed is chosen; all are reported)
-        seed_rows = [{"model_seed": k, **forecast_metrics(y, vf[k].to_numpy(), cfg["target"]["log_epsilon"])} for k in seeds]
-        write_csv(paths.validation / "validation_metrics_per_seed.csv", pd.DataFrame(seed_rows))
-        w_n, w_a = weights_vector(cfg, "reference_weights"), weights_vector(cfg, "alert_weights")
-        static = {mname: list(((1 - c["q_val_alert_freq"]) * w_n + c["q_val_alert_freq"] * w_a))
-                  for mname, c in cut.items() if c["q_val_alert_freq"] is not None}
-        sel_specs = [s for a in ARCHS for fs in FEATURE_SETS for s in ensemble_runs(cfg, selection, a, fs)]
-        hashes = {"config_frozen.yaml": sha256_file(paths.run / "config_frozen.yaml"),
-                  "panel.parquet": sha256_file(paths.processed / "panel.parquet"),
-                  "samples.parquet": sha256_file(paths.dataset / "samples.parquet"),
-                  "scaler_R.json": sha256_file(paths.scalers / "scaler_R.json"),
-                  "scaler_RV.json": sha256_file(paths.scalers / "scaler_RV.json"),
-                  "baseline_forecasts.parquet": sha256_file(paths.baselines / "baseline_forecasts.parquet"),
-                  **{f"checkpoint:{s.run_id}": sha256_file(paths.training / s.run_id / "best.pt") for s in sel_specs}}
-        freeze = {"frozen_utc": utc_now(), "run_kind": cfg.get("run_kind"), "tau": tau, "tau_quantile": cfg["alerts"]["tau_quantile"],
-                  "n_train_targets": int(len(tr)), "validation_high_risk_share": float(h.mean()),
-                  "selection": {a: {k: v for k, v in s.items() if k != "table"} for a, s in selection.items()},
-                  "cutoffs": cut, "static_comparator_weights": static, "tickers": cfg["data"]["tickers"],
-                  "hashes": hashes, "git_commit": m.data["stages"][-1]["git_commit"]}
-        write_json(paths.frozen / "freeze.json", freeze)
-        st.extra.update({"tau": tau, "selection": freeze["selection"]})
-        log(f"[freeze] tau={tau:.4f} selection={freeze['selection']}")
-    return freeze
-
-
-def verify_freeze(paths: Paths) -> dict:
-    fz = read_json(paths.frozen / "freeze.json")
-    for name, h in fz["hashes"].items():
-        if name.startswith("checkpoint:"):
-            p = paths.training / name.split(":", 1)[1] / "best.pt"
-        else:
-            p = {"config_frozen.yaml": paths.run / "config_frozen.yaml", "panel.parquet": paths.processed / "panel.parquet",
-                 "samples.parquet": paths.dataset / "samples.parquet", "scaler_R.json": paths.scalers / "scaler_R.json",
-                 "scaler_RV.json": paths.scalers / "scaler_RV.json",
-                 "baseline_forecasts.parquet": paths.baselines / "baseline_forecasts.parquet"}[name]
-        if sha256_file(p) != h:
-            raise RuntimeError(f"frozen artifact changed after freeze: {name}")
-    return fz
-
-
-# ------------------------------------------------------------------------------------------ test
-def stage_test(cfg, paths: Paths, allow_rerun_reason: str | None = None, log=print) -> dict:
-    synthetic = RunManifest(paths.run / "run_manifest.json").data.get("data", {}).get("snapshot_synthetic", True)
-    kind = cfg.get("run_kind")
-    if not ((kind == "formal" and not synthetic) or (kind == "synthetic_e2e" and synthetic)):
-        raise RuntimeError("test evaluation is allowed only for formal runs on real data, or for code-path "
-                           "checks on SYNTHETIC data (run_kind=synthetic_e2e). Smoke runs stop at validation.")
-    fz = verify_freeze(paths)
-    marker = paths.test / "TEST_OPENED.json"
-    if marker.exists():
-        if not allow_rerun_reason:
-            raise RuntimeError("test set already opened for this run. Re-running requires an explicit reason "
-                               "(implementation fix only, never tuning) via allow_rerun_reason")
-        prev = read_json(marker)
-        prev.setdefault("reruns", []).append({"utc": utc_now(), "reason": allow_rerun_reason})
-        write_json(marker, prev)
-    else:
-        write_json(marker, {"opened_utc": utc_now(), "freeze_utc": fz["frozen_utc"], "note": "single use of test set"})
-    m = RunManifest(paths.run / "run_manifest.json")
-    eps = cfg["target"]["log_epsilon"]
-    with m.stage("test") as st:
-        panel, samples = _load(paths)
-        trade = samples[samples["trade_eligible"]].copy()
-        base = pd.read_parquet(paths.baselines / "baseline_forecasts.parquet")
-        ens, seeds = _dl_forecasts(cfg, fz["selection"], panel, trade["pos"].to_numpy(), paths)
-        tf = pd.DataFrame({"origin_date": trade["origin_date"].to_numpy(), "target_end_date": trade["target_end_date"].to_numpy(),
-                           "y": trade["y"].where(trade["split"] == "test").to_numpy(),
-                           "score_eligible": (trade["split"] == "test").to_numpy()})
-        nxt = {d: panel.index[i + 1] for i, d in enumerate(panel.index[:-1])}
-        tf["trade_date"] = tf["origin_date"].map(nxt)
-        for b in BASELINES:
-            tf[b] = base.loc[trade["origin_date"], b].to_numpy()
-        for k, v in {**ens, **seeds}.items():
-            tf[k] = v
-        tau = fz["tau"]
-        for mname in ALL_MODELS:
-            c = fz["cutoffs"][mname]["cutoff"]
-            tf[f"alert_{mname}"] = (tf[mname] > c) if c is not None else np.nan
-        write_csv(paths.test / "test_forecasts.csv", tf)
-        sc = tf[tf["score_eligible"]].copy()
-        y = sc["y"].to_numpy()
-        rows, yrows, srows = [], [], []
-        hv_low = sc["HV20"].to_numpy() <= tau
-        for mname in ALL_MODELS:
-            c = fz["cutoffs"][mname]["cutoff"]
-            f = sc[mname].to_numpy()
-            if c is None or not np.isfinite(f).all():
-                rows.append({"model": mname, "status": "unavailable"})
-                continue
-            rows.append({"model": mname, "status": "ok", "tau": tau, "cutoff": c, **forecast_metrics(y, f, eps),
-                         **{f"alert_{k}": v for k, v in alert_metrics(y, f, tau, c).items()}})
-            for yr in cfg["evaluation"]["per_year"]:
-                msk = pd.DatetimeIndex(sc["origin_date"]).year == yr
-                if msk.any():
-                    yrows.append({"model": mname, "year": yr, **forecast_metrics(y[msk], f[msk], eps),
-                                  **{f"alert_{k}": v for k, v in alert_metrics(y[msk], f[msk], tau, c).items()}})
-            srows.append({"model": mname, "subgroup": "trailing_HV20_at_origin_<=_tau", "n": int(hv_low.sum()),
-                          **{f"alert_{k}": v for k, v in alert_metrics(y[hv_low], f[hv_low], tau, c).items()}})
-        write_csv(paths.test / "test_metrics.csv", pd.DataFrame(rows))
-        write_csv(paths.test / "test_metrics_by_year.csv", pd.DataFrame(yrows))
-        write_csv(paths.test / "test_alert_subgroup_low_trailing_vol.csv", pd.DataFrame(srows))
-        write_csv(paths.test / "test_metrics_per_seed.csv",
-                  pd.DataFrame([{"model_seed": k, **forecast_metrics(y, sc[k].to_numpy(), eps)} for k in seeds]))
-        # paired comparisons (moving-block bootstrap) + supplementary DM
-        b = cfg["evaluation"]["bootstrap"]
-        pairs = [("L_RV", "L_R"), ("T_RV", "T_R"), ("T_R", "L_R"), ("T_RV", "L_RV")] + \
-                [(d, bb) for d in DL_MODELS for bb in BASELINES]
-        prow, drow = [], []
-        for a, bb in pairs:
-            if not (np.isfinite(sc[a]).all() and np.isfinite(sc[bb]).all()):
-                continue
-            for kind in ("log_se", "se", "qlike"):
-                d = loss_series(y, sc[a], kind, eps) - loss_series(y, sc[bb], kind, eps)
-                prow.append({"model_a": a, "model_b": bb, "loss": kind, "primary": (a, bb) in pairs[:4],
-                             **paired_block_bootstrap(d, b["block_length"], b["reps"], b["seed"])})
-                drow.append({"model_a": a, "model_b": bb, "loss": kind,
-                             **diebold_mariano(loss_series(y, sc[a], kind, eps), loss_series(y, sc[bb], kind, eps),
-                                               h=cfg["target"]["horizon"])})
-        write_csv(paths.test / "test_paired_bootstrap.csv", pd.DataFrame(prow))
-        write_csv(paths.test / "supplementary_diebold_mariano.csv", pd.DataFrame(drow))
-        # supplementary VaR backtests (Project instructions; not in the report's locked metrics)
-        r = panel["r_ref"]
-        pos = samples.set_index("origin_date").loc[sc["origin_date"], "pos"].to_numpy()
-        r1 = r.to_numpy()[pos + 1]
-        r5 = np.array([r.to_numpy()[p + 1:p + 6].sum() for p in pos])
-        vrows = []
-        for mname in ALL_MODELS:
-            if np.isfinite(sc[mname]).all():
-                vb = var_backtest(sc[mname].to_numpy(), r1, r5, tuple(cfg["evaluation"]["supplementary"]["var"]["levels"]))
-                vb.insert(0, "model", mname)
-                vrows.append(vb)
-        if vrows:
-            write_csv(paths.test / "supplementary_var_backtest.csv", pd.concat(vrows))
-        st.extra.update({"n_test_scored": int(len(sc)), "n_test_trade_origins": int(len(tf))})
-        log(f"[test] scored={len(sc)} trade_origins={len(tf)}")
-    return {"n_scored": int(len(sc))}
-
-
-# ------------------------------------------------------------------------------------------ backtest
-def stage_backtest(cfg, paths: Paths, log=print) -> pd.DataFrame:
-    fz = verify_freeze(paths)
-    if not (paths.test / "test_forecasts.csv").exists():
-        raise RuntimeError("run the test stage first")
-    m = RunManifest(paths.run / "run_manifest.json")
-    with m.stage("backtest") as st:
-        panel, samples = _load(paths)
-        tick = cfg["data"]["tickers"]
-        tf = pd.read_csv(paths.test / "test_forecasts.csv", parse_dates=["origin_date", "trade_date", "target_end_date"])
-        t0 = pd.Timestamp(cfg["splits"]["test"]["start"])
-        dates = panel.index[(panel.index >= t0) & (panel.index <= pd.Timestamp(cfg["splits"]["test"]["end"]))]
-        rets = panel.loc[dates, [f"ret_{t}" for t in tick]].copy()
-        rets.columns = tick
-        first_signal = tf["origin_date"].min()
-        start = dates[dates > first_signal][0]                   # common first tradable session after first signal
-        w_n, w_a = weights_vector(cfg, "reference_weights"), weights_vector(cfg, "alert_weights")
-        w_nt = weights_vector(cfg, "no_tilt_weights")
-        delay = cfg["backtest"]["signal_delay_days"]
-        strategies, siglog = {}, []
-        strategies["Reference_fixed"] = (bt.build_targets(dates, None, w_n, w_a, tick, static_w=w_n), "benchmark")
-        strategies["NoTilt_ACWI75_SHY20_GLD5"] = (bt.build_targets(dates, None, w_n, w_a, tick, static_w=w_nt), "benchmark")
-        for mname in ALL_MODELS:
-            c = fz["cutoffs"][mname]["cutoff"]
-            if c is None:
-                continue
-            sig = pd.Series((tf[mname] > c).to_numpy(), index=tf["origin_date"])
-            T, state, lg = bt.build_targets(dates, sig, w_n, w_a, tick, delay=delay)
-            siglog += [{"strategy": f"{mname}_overlay", **x} for x in lg]
-            strategies[f"{mname}_overlay"] = ((T, state, lg), "overlay")
-            sw = np.array(fz["static_comparator_weights"][mname])
-            strategies[f"{mname}_static"] = (bt.build_targets(dates, None, w_n, w_a, tick, static_w=sw), "static_comparator")
-        rf = panel["rf"]
-        navs, summ = [], []
-        for cost in cfg["backtest"]["cost_bps_sensitivity"]:
-            for name, ((T, state, _), kind) in strategies.items():
-                res = bt.simulate(rets, T, cost, start, cfg["backtest"]["initial_nav"], cfg["backtest"]["bisection_tol"])
-                res["alert_state_for_trade"] = state.reindex(res.index).astype(float)
-                s = bt.summarize(res, rf, cfg["backtest"]["initial_nav"], cfg["target"]["annualization"])
-                s.update({"strategy": name, "kind": kind, "cost_bps": cost,
-                          "alert_frequency": float(state.reindex(res.index[:-1]).mean()) if kind == "overlay" else None,
-                          "is_base_cost": cost == cfg["backtest"]["cost_bps_base"]})
-                summ.append(s)
-                r2 = res.reset_index()
-                r2.insert(0, "cost_bps", cost)
-                r2.insert(0, "strategy", name)
-                navs.append(r2)
-        summary = pd.DataFrame(summ)
-        write_csv(paths.backtest / "backtest_summary.csv", summary)
-        write_csv(paths.backtest / "backtest_daily.csv", pd.concat(navs, ignore_index=True))
-        write_csv(paths.backtest / "signal_log.csv", pd.DataFrame(siglog, columns=["strategy", "trade_date", "origin", "issue"]))
-        st.extra.update({"start": str(start.date()), "strategies": len(strategies)})
-        log(f"[backtest] start={start.date()} strategies={len(strategies)}")
-    return summary
-
-
-# ------------------------------------------------------------------------------------------ figures/report
-def stage_figures(cfg, paths: Paths, log=print):
-    from .plotting import make_all_figures
-    m = RunManifest(paths.run / "run_manifest.json")
-    with m.stage("figures") as st:
-        man = make_all_figures(cfg, paths, run_id=paths.run.name)
-        st.extra["figures"] = int(len(man))
-    return man
-
-
-def stage_report(cfg, paths: Paths, log=print):
-    from .reporting import handover_th
-    m = RunManifest(paths.run / "run_manifest.json")
-    with m.stage("report"):
-        p = handover_th(cfg, paths)
-    return p
+    def all(self):
+        self.stage_data()
+        self.stage_diagnostics()
+        self.stage_tune()
+        self.stage_forecast()
+        self.stage_evaluate()
+        self.stage_backtest()
+        self.stage_figures()
