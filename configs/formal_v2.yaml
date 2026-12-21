@@ -98,7 +98,9 @@ evaluation:
     var: {levels: [0.95, 0.99], horizon_days: 1, dist: normal}
     tests: [kupiec_pof, christoffersen_cc]
     alerts:
-      tau: training_window_p90_of_y
+      tau: training_window_p90_of_y        # percentile-based stress regime (empirical 90th percentile, e.g. arXiv:2604.23315),
+                                           # estimated on the training window only to avoid look-ahead
+      tau_sensitivity: [0.80, 0.95]
       cutoff_rule: policymaker_loss_on_validation   # L(mu) = mu*T1*P1 + (1-mu)*T2*P2 (Sarlin 2013; Holopainen & Sarlin 2017)
       mu: 0.8                                       # Holopainen & Sarlin benchmark: missing a crisis costs more than a false alarm
       mu_sensitivity: [0.5]
