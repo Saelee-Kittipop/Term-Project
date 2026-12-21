@@ -1,0 +1,119 @@
+# formal_v2 PRE-REGISTRATION — STATUS: DRAFT (not frozen)
+# Agreed with the author on 2026-12-21. Freeze = set status to FROZEN and commit BEFORE the first
+# formal run. After freeze nothing below may change; any deviation is logged as exploratory.
+# formal_v1 (configs/protocol.yaml, commit 892dcc7) stays frozen and is reported as the pilot study.
+#
+# Design sources
+#   Main anchor (data, models, window scheme): Roszyk & Slepaczuk (2024), arXiv:2407.16780
+#   Portfolio use (volatility targeting):      Moreira & Muir (2017); Harvey et al. (2018)
+#   60/40 balanced benchmark:                   Ambachtsheer (1987); Brinson, Diermeier & Schlarbaum (1986)
+#   Purge/embargo for overlapping targets:      Lopez de Prado (2018)
+
+protocol_version: "spx-6040-v2-draft"
+status: DRAFT
+
+data:
+  start: "2000-01-03"                # anchor paper sample start
+  end_inclusive: "2025-12-31"        # formal test ends here
+  holdout_2026: {start: "2026-01-02", end: "2026-11-30", use: "true out-of-sample check, opened once after formal test"}
+  price_source: yahoo_files          # browser-downloaded Yahoo chart JSON, adjusted close (total-return proxy)
+  tickers:
+    SPY: "SPDR S&P 500 ETF (traded asset, both arms)"
+    IEF: "iShares 7-10 Year Treasury Bond ETF (60/40 arm only; first common date detected from raw data)"
+    GSPC: "^GSPC price index (anchor-replication check of Y; not traded)"
+  vix_source: cboe                   # VIX_History.csv CLOSE
+  rf_source: french_daily            # cash leg earns daily RF; also used for Sharpe
+  trading_calendar: XNYS
+  checks: [duplicates, non_positive_prices, missing_sessions, extreme_return_flag_0.15, corporate_actions, vix_cboe_vs_yahoo]
+
+arms:
+  spy_cash:                          # PRIMARY
+    reference_weights: {SPY: 1.00}
+  b6040:                             # EXTENSION, same rules
+    reference_weights: {SPY: 0.60, IEF: 0.40}   # capital weights (Harvey et al. use risk weights with futures; deviation stated)
+
+target:                              # one Y per arm, on the FIXED-weight reference portfolio (never the managed one)
+  horizon: 5                         # returns t+1 .. t+5
+  ddof: 1
+  annualization: 252
+  log_epsilon: 1.0e-6
+
+pre_estimation_diagnostics:          # training window only, reported, not used for model choice except GARCH order rule
+  tests: [jarque_bera, ljung_box_r, ljung_box_r2, arch_lm_5_10, adf, pp, kpss, zivot_andrews, gph_d]
+
+features:
+  lookback: 60
+  model_A: [asset_returns]                                 # 60 x k (k = 1 or 2)
+  model_B: [asset_returns, log_vix_lag1, dlog_vix_lag1]    # A + VIX only; nothing else differs
+  scaler: standard                                         # fit on each training window only
+
+splits:                              # anchor scheme + purge/embargo for the 5-day target
+  scheme: rolling
+  train_days: 3024                   # 12 x 252 (anchor)
+  validation_days: 756               # 3 x 252 (anchor)
+  refit_every_days: 252              # anchor: "typical number of trading days in a year"
+  purge_days: 5                      # = target horizon; anchor has none because its target is t+1
+  embargo_days: 5
+  first_test_origin: rule            # first origin after train+validation+purges; spy_cash expected ~ Feb 2015 (anchor: 2015-02-13)
+  test_end: "2025-12-31"
+  report_common_period_across_arms: true
+
+baselines:
+  hv_window: 20
+  ewma_lambda: 0.94
+  garch: {select: aic_on_training_window, p: [1, 2], q: [1, 2], dist: [normal, t], refit: each_window}
+  har: {lags: [1, 5, 22], proxy: daily_squared_returns}    # Corsi (2009)
+  har_iv: {add: log_vix_lag1}                              # Busch, Christensen & Nielsen (2011)
+
+models:
+  lstm: {hidden: 32, dense: 16}
+  transformer: {d_model: 32, heads: 2, ff: 64, blocks: 1, dense: 16}
+
+training:
+  loss: log_mse
+  bias_correction: exp_half_validation_residual_variance  # fixes the Jensen under-forecast seen in formal_v1
+  tuning:
+    method: optuna_tpe
+    trials: 30
+    where: first_window_validation_only                   # anchor tunes once on the first in-sample block
+    space: {learning_rate: [1.0e-4, 3.0e-3, log], dropout: [0.0, 0.4], hidden: [16, 32, 64], weight_decay: [0.0, 1.0e-3]}
+    shared_by_A_and_B: true
+  seeds: [11, 22, 33]
+  max_epochs: 100
+  patience: 10
+  ensemble: mean_log_vol_over_seeds
+  deterministic: true
+
+evaluation:
+  layer1_forecast:
+    primary_loss: qlike              # robust to noisy proxies (Patton 2011)
+    secondary: [mse_variance, log_rmse, mae]
+    diebold_mariano: {hac_lag: 4, hln_correction: true}
+    model_confidence_set: {loss: qlike, alpha: 0.10}
+    multiple_testing: holm           # over the B-vs-A pairs
+    bootstrap: {block_length: 20, reps: 1000, seed: 2026}
+  layer2_risk:
+    var: {levels: [0.95, 0.99], horizon_days: 1, dist: [normal, student_t_df_from_training]}
+    tests: [kupiec_pof, christoffersen_cc]
+    alerts:
+      tau: training_window_p90_of_y
+      cutoff_rule: cost_loss_on_validation
+      mu: 0.7
+      mu_sensitivity: [0.5, 0.8]
+      metrics: [recall, precision, f1, average_precision, confusion_matrix]
+
+portfolio:                           # single mechanism (formal_v1 alert switching is superseded)
+  rule: volatility_targeting
+  weight_formula: "w_t = min(1, sigma_target / yhat_t)"   # scales every risky asset by w_t; remainder in cash at RF
+  sigma_target: median_y_of_training_window
+  leverage: none
+  rebalance_every_days: 5
+  no_trade_band: 0.10                # trade only if |w* - w_held| > 10 percentage points
+  signal_delay_days: 1               # forecast after close t, trade at close t+1
+  cost_bps_per_side_base: 15         # Thai broker commission + 7% VAT + half-spread + SEC fee
+  cost_bps_sensitivity: [5, 10, 20, 30]
+  report_break_even_cost: true
+  benchmarks: [buy_and_hold_reference, static_at_mean_validation_weight]
+  metrics: [net_cagr, ann_vol, sharpe, max_drawdown, turnover, cumulative_cost]
+  sharpe_test: ledoit_wolf_2008
+  sensitivity: {rebalance_every_days: [1, 10], no_trade_band: [0.0, 0.05, 0.20]}
