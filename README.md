@@ -20,8 +20,8 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 | สัญลักษณ์ | ความหมาย |
 |---|---|
 | Y | ส่วนเบี่ยงเบนมาตรฐานตัวอย่าง (ddof=1) ของผลตอบแทนรายวันของพอร์ตอ้างอิง วัน t+1..t+5 × √252 |
-| แขน `b6040` | พอร์ตหลักของเรื่อง: SPY 60% / IEF 40% ปรับสมดุลทุกวัน |
-| แขน `spy` | SPY อย่างเดียว ใช้ทำซ้ำเปเปอร์หลักในตลาดที่ VIX วัดโดยตรง |
+| พอร์ต `b6040` | **พอร์ตเดียวในผลหลัก**: SPY 60% / IEF 40% ปรับสมดุลทุกวัน |
+| พอร์ต `spy` | **ภาคผนวกเท่านั้น**: SPY อย่างเดียวแบบเปเปอร์หลัก รันแยกหลังผลหลักเสร็จ ใช้ไฮเปอร์พารามิเตอร์ชุดเดียวกับผลหลัก |
 
 ## 2. ที่มาของทุกการออกแบบ
 งานอ้างอิงหลักคือ **Roszyk & Ślepaczuk (2024), arXiv:2407.16780 [RS24]** ทุกค่าอยู่ใน `configs/formal_v2.yaml` พร้อมแหล่งอ้างอิงกำกับ
@@ -74,6 +74,9 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 Robustness (ไม่บังคับ รันหลังผลหลักเสร็จ ใช้เวลาเท่าการรันหลัก):
 `python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_vixlag1 --override configs/robust_vix_lag1.yaml`
 
+ภาคผนวก SPY (รันหลังผลหลักเสร็จ ไม่ค้นไฮเปอร์พารามิเตอร์ใหม่):
+`python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_spy --override configs/appendix_spy.yaml`
+
 ถ้า `configs/formal_v2.yaml` ยังมีสถานะ `DRAFT` ผลจะถูกติดป้าย **EXPLORATORY** ผลที่ใช้ในเล่มต้องมาจาก config ที่ตรึงแล้ว (`status: FROZEN`) และ commit ไว้ก่อนรัน
 
 ## 4. ผลลัพธ์ที่ได้ (`runs/formal_v2/`)
@@ -101,7 +104,8 @@ Robustness (ไม่บังคับ รันหลังผลหลัก�
 ## 5. โครงสร้าง repo
 ```
 run.py                       จุดเริ่มรัน (python run.py --help)
-configs/formal_v2.yaml       pre-registration: ทุกค่าพร้อมแหล่งอ้างอิง
+configs/formal_v2.yaml       pre-registration: ทุกค่าพร้อมแหล่งอ้างอิง (ผลหลัก: พอร์ต 60/40)
+configs/appendix_spy.yaml    ภาคผนวก: พอร์ต SPY ด้วยไฮเปอร์พารามิเตอร์ของผลหลัก
 configs/synthetic_test.yaml  ค่าขนาดเล็กสำหรับทดสอบระบบด้วยข้อมูลสังเคราะห์
 src/volvix/data.py           อ่านไฟล์ Yahoo/Cboe/French → panel, Y, ตรวจคุณภาพ
 src/volvix/windows.py        หน้าต่างเลื่อน + purge + ตรวจการซ้อนของ Y

@@ -18,7 +18,7 @@ STAGES = ["data", "diagnostics", "garch_r", "tune", "forecast", "evaluate", "bac
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(Path(__file__).parent / "configs" / "formal_v2.yaml"))
-    ap.add_argument("--override")
+    ap.add_argument("--override", action="append", default=[], help="YAML merged over the config; repeatable")
     ap.add_argument("--inputs")
     ap.add_argument("--root", required=True)
     ap.add_argument("--run-name", required=True)
@@ -27,13 +27,13 @@ if __name__ == "__main__":
     ap.add_argument("--synthetic", action="store_true")
     a = ap.parse_args()
 
-    override = a.override
+    overrides = list(a.override)
     inputs = a.inputs
     if a.synthetic:
         inputs = str(Path(a.root) / "synthetic_inputs")
         synthetic_inputs(Path(inputs))
-        override = override or str(Path(__file__).parent / "configs" / "synthetic_test.yaml")
-    cfg = load_config(a.config, override)
+        overrides = [str(Path(__file__).parent / "configs" / "synthetic_test.yaml")] + overrides
+    cfg = load_config(a.config, *overrides)
     t0 = time.time()
     log = lambda m: print(f"{time.strftime('%H:%M:%S')} {m}", flush=True)
     run = Run(cfg, a.root, a.run_name, inputs, exploratory=a.exploratory or a.synthetic, log=log)

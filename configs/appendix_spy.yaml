@@ -1,0 +1,6 @@
+# Appendix only: the same design on SPY alone (the S&P 500 series of the anchor paper, the market VIX measures).
+# Run after the main run has finished; it reuses the main run's LSTM hyperparameters instead of tuning again.
+#   python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_spy --override configs/appendix_spy.yaml
+run_arms: [spy]
+lstm:
+  tuning: {reuse_from: formal_v2}

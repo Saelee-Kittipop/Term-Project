@@ -38,14 +38,16 @@ def _json(path: Path, obj) -> None:
     path.write_text(json.dumps(obj, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
 
 
-def load_config(path: str, override: str | None = None) -> dict:
+def load_config(path: str, *overrides: str | None) -> dict:
+    """Config plus override YAMLs merged in order (dicts merge, lists and scalars replace)."""
+    def merge(a, b):
+        for k, v in b.items():
+            a[k] = merge(a.get(k, {}), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+        return a
     cfg = yaml.safe_load(Path(path).read_text())
-    if override:
-        def merge(a, b):
-            for k, v in b.items():
-                a[k] = merge(a.get(k, {}), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
-            return a
-        cfg = merge(cfg, yaml.safe_load(Path(override).read_text()))
+    for o in overrides:
+        if o:
+            cfg = merge(cfg, yaml.safe_load(Path(o).read_text()))
     return cfg
 
 
@@ -57,7 +59,7 @@ class Run:
         if cfg.get("status") != "FROZEN" and not exploratory:
             raise SystemExit("Config status is not FROZEN. Freeze configs/formal_v2.yaml first, or pass --exploratory.")
         self.label = "FORMAL" if cfg.get("status") == "FROZEN" and not exploratory else "EXPLORATORY"
-        self.arms = list(cfg["arms"])
+        self.arms = list(cfg.get("run_arms") or cfg["arms"])   # portfolios run in this call
         self.panels, self.windows = {}, {}
         self.base_models, self.models, self.vix_pairs = model_lists(cfg)
         self.garch_engine = cfg["baselines"]["garch"].get("engine", "python")
@@ -99,8 +101,9 @@ class Run:
             reports[arm] = rep
             self.log(f"[data] {arm}: {rep['first_date']}..{rep['last_date']} rows={rep['rows']} windows={len(ws)} "
                      f"test {ws[0].summary(p.index)['test'][0]}..{ws[-1].summary(p.index)['test'][1]}")
-        if "spy" in self.panels:
-            reports["gspc_replication_check"] = D.gspc_check(cfg, self.inputs, self.panels["spy"])
+        if "spy" in cfg["arms"]:                      # data check: Y from SPY vs Y from ^GSPC (anchor's series)
+            sp = self.panels["spy"] if "spy" in self.panels else D.build_panel(cfg, self.inputs, "spy")[0]
+            reports["gspc_replication_check"] = D.gspc_check(cfg, self.inputs, sp)
         _json(self.dir / "data" / "data_report.json", reports)
         return reports
 
@@ -174,14 +177,26 @@ class Run:
         _json(self.dir / "diagnostics" / "pre_garch.json", out)
         return out
 
-    # ------------------------------------------------------------------ stage: tuning (once, first window of the spy arm)
+    # ------------------------------------------------------------------ stage: tuning (once, first window of the tuning arm)
     def stage_tune(self):
         f = self.dir / "tuning" / "optuna.json"
         if f.exists():
             self.hp = json.loads(f.read_text())["best_params"]
             self.log(f"[tune] reuse {self.hp}")
             return self.hp
-        arm = "spy" if "spy" in self.arms else self.arms[0]
+        tcfg = self.cfg["lstm"]["tuning"]
+        src = tcfg.get("reuse_from")
+        if src:                                      # e.g. appendix run: same hyperparameters as the main run
+            g = self.dir.parent / src / "tuning" / "optuna.json"
+            if not g.exists():
+                raise SystemExit(f"{g} not found: finish the main run '{src}' first")
+            res = json.loads(g.read_text())
+            res["reused_from"] = src
+            _json(f, res)
+            self.hp = res["best_params"]
+            self.log(f"[tune] reuse hyperparameters of run '{src}': {self.hp}")
+            return self.hp
+        arm = tcfg.get("arm", self.arms[0])
         assets = list(self.cfg["arms"][arm]["weights"])
         t0 = time.time()
         res = N.tune(self.panels[arm], self.windows[arm][0], assets, self.cfg, log=self.log)

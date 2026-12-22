@@ -31,10 +31,12 @@ data:
     RF: F-F_Research_Data_Factors_daily.csv     # .csv or the original _CSV.zip
   extreme_return_flag: 0.15      # flagged in the data report, never removed
 
+run_arms: [b6040]                # main run = the 60/40 portfolio only; SPY runs separately for the appendix
+                                 # (configs/appendix_spy.yaml), with the main run's hyperparameters
 arms:                            # same rules in both arms
   b6040:                         # PORTFOLIO in the title: [HV18] 60/40 equity-bond; capital weights [AM87][BDS86]
     weights: {SPY: 0.60, IEF: 0.40}   # DEVIATION from [HV18] risk weights (needs leverage with futures)
-  spy:                           # replication arm of [RS24]: the market VIX measures
+  spy:                           # APPENDIX: S&P 500 ETF as in [RS24], the market VIX measures
     weights: {SPY: 1.00}
 
 target:                          # project rule: forward 5-day sample SD x sqrt(252) of the FIXED-weight reference
@@ -77,7 +79,8 @@ lstm:
   tuning:
     method: optuna_tpe           # DEVIATION: [RS24] random search; Optuna requested by the advisor [A19]
     trials: 50                   # [RS24]
-    where: first_window_spy      # [RS24] tunes once on the first in-sample block; shared by A, B and both arms
+    arm: b6040                   # [RS24] tunes once on the first in-sample block; shared by A and B
+    reuse_from: null             # appendix run sets this to the main run name (no re-tuning)
     space: {layers: [1, 2, 3], units: [32, 64, 128], dropout: [0.0, 0.1, 0.2, 0.3],
             learning_rate: [0.0001, 0.001, 0.01]}   # [RS24] search dimensions
 
