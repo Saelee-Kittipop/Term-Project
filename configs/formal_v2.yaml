@@ -13,6 +13,7 @@
 #   [S13] Sarlin (2013) Econ. Letters 119(1); [HS17] Holopainen & Sarlin (2017) Quant. Finance 17(12) 1933-63 — loss, mu = 0.8
 #   [LP13] Lo Duca & Peltonen (2013) J. Banking & Finance 37(7) 2183-95 — event = stress index above its 90th percentile
 #   [Cboe] VIX FAQ: spot VIX calculated 9:30-16:15 ET, so the daily close is 15 min after the 16:00 ETF close
+#   [JKZ10] Jaconetti, Kinniry & Zilbering (2010, Vanguard) — 5% threshold for stock/bond portfolios
 #   [L99] Leland (1999) — no-trade band, trade to band edge;  [LW08] Ledoit & Wolf (2008) — Sharpe test
 #   [K95] Kupiec (1995); [C98] Christoffersen (1998);  [A19] Akiba et al. (2019) Optuna
 # formal_v1 (5-ETF pilot) is reproducible from commit 892dcc7.
@@ -105,7 +106,7 @@ portfolio:
   sigma_target: train_window_vol # ann. SD of reference returns in the window's training segment ([MM17], past data only)
   max_weight: 1.0                # w = min(1, sigma_target / yhat): no leverage
   cash: rf                       # [MM17]
-  band: 0.05                     # [L99] daily monitoring, trade only outside the band
+  band: 0.05                     # [L99] daily monitoring, trade only outside the band; size from [JKZ10]
   trade_to: band_edge            # [L99]
   signal_delay: 1                # forecast after close t, trade at close t+1
   cost_bps: 15                   # Thai broker commission + 7% VAT (+ spread, SEC fee)
