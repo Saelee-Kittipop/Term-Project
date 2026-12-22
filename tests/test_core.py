@@ -51,8 +51,8 @@ def test_scaler_uses_training_rows_only(tmp_path):
     w = make_windows(org, sp["train"], sp["validation"], sp["test"], sp["purge"])[0]
     p2 = p.copy()
     p2.iloc[w.val[0]:, p2.columns.get_loc("vix")] = 1e6             # change only post-training data
-    _, _, s1 = window_arrays(p, w, ["SPY", "IEF"], "B", 22)
-    _, _, s2 = window_arrays(p2, w, ["SPY", "IEF"], "B", 22)
+    _, _, s1 = window_arrays(p, w, ["SPY", "IEF"], ["log_returns", "lagged_vol", "vix_close"], 22)
+    _, _, s2 = window_arrays(p2, w, ["SPY", "IEF"], ["log_returns", "lagged_vol", "vix_close"], 22)
     assert s1["max"] == s2["max"] and s1["min"] == s2["min"]
 
 

@@ -11,17 +11,18 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 1. แจ้งเตือนสัปดาห์ความเสี่ยงสูง
 2. ปรับสัดส่วนการลงทุนแบบ volatility targeting
 
-การทดลองตัดส่วน (ablation) แยกแบบจำลองเป็นสองแบบ:
-- **Model A:** ไม่มี VIX
-- **Model B:** เพิ่ม VIX โดยส่วนอื่นเหมือนกันทุกประการ
+LSTM มีสามรุ่นตามเปเปอร์หลัก ต่างกันเฉพาะตัวแปรนำเข้า (ไฮเปอร์พารามิเตอร์ชุดเดียวกัน):
+- **LSTM:** log returns + lagged volatility
+- **LSTM-GARCH:** + ค่าพยากรณ์ความผันผวนจาก GARCH (ประมาณใน R)
+- **LSTM-GARCH-VIX:** + ราคาปิด VIX → ผลของ VIX = LSTM-GARCH-VIX เทียบ LSTM-GARCH
 
-เกณฑ์เปรียบเทียบคือ HV22, EWMA และ GARCH (ประมาณด้วย R/rugarch) รวมทั้งหมด 5 แบบจำลอง
+เกณฑ์เปรียบเทียบคือ HV22, EWMA และ GARCH (ประมาณด้วย R/rugarch) รวมทั้งหมด 6 แบบจำลอง
 
 | สัญลักษณ์ | ความหมาย |
 |---|---|
 | Y | ส่วนเบี่ยงเบนมาตรฐานตัวอย่าง (ddof=1) ของผลตอบแทนรายวันของพอร์ตอ้างอิง วัน t+1..t+5 × √252 |
 | พอร์ต `b6040` | **พอร์ตเดียวในผลหลัก**: SPY 60% / IEF 40% ปรับสมดุลทุกวัน |
-| พอร์ต `spy` | **ภาคผนวกเท่านั้น**: SPY อย่างเดียวแบบเปเปอร์หลัก รันแยกหลังผลหลักเสร็จ ใช้ไฮเปอร์พารามิเตอร์ชุดเดียวกับผลหลัก |
+| พอร์ต `spy` | **ภาคผนวกเท่านั้น**: SPY อย่างเดียวแบบเปเปอร์หลัก รันแยก ค้นไฮเปอร์พารามิเตอร์ของตัวเองบนหน้าต่างแรกของ SPY |
 
 ## 2. ที่มาของทุกการออกแบบ
 งานอ้างอิงหลักคือ **Roszyk & Ślepaczuk (2024), arXiv:2407.16780 [RS24]** ทุกค่าอยู่ใน `configs/formal_v2.yaml` พร้อมแหล่งอ้างอิงกำกับ
@@ -30,11 +31,12 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 |---|---|---|
 | ข้อมูล | Yahoo SPY/IEF/^GSPC, Cboe VIX, French RF ตั้งแต่ 3 ม.ค. 2000 | [RS24] |
 | พอร์ต | 60/40 หุ้น/พันธบัตร | Harvey et al. (2018); Ambachtsheer (1987); Brinson et al. (1986) |
-| ตัวแปรของ LSTM | log returns + lagged volatility 22 วัน (+ VIX close ใน B), lookback 22, Min-Max fit บนชุดฝึก | [RS24] |
+| ตัวแปรของ LSTM | log returns + lagged volatility 22 วัน (+ GARCH forecast) (+ VIX close), lookback 22, Min-Max fit บนชุดฝึก | [RS24] |
+| GARCH feature | ค่าพยากรณ์ 5 วันจาก R ที่รู้ ณ วันนั้น: ช่วงก่อนทดสอบใช้พารามิเตอร์จากชุดฝึก, ช่วงทดสอบใช้การประมาณใหม่รายวัน | [RS24] (ใช้ GARCH เป็นตัวแปรนำเข้า) |
 | แบ่งช่วง | หน้าต่างเลื่อน: ฝึก 3,024 / ตรวจสอบ 756 / ทดสอบ 252 วัน ฝึกใหม่ทุก 252 วัน | [RS24] |
 | Purge | ตัด 5 origin ท้ายชุดฝึกและชุดตรวจสอบ | López de Prado (2018) |
 | LSTM | MSE, Adam, batch 64, 100 epochs, early stopping patience 10, 3 seeds | [RS24] |
-| ปรับไฮเปอร์พารามิเตอร์ | Optuna TPE 50 trials ครั้งเดียวบนหน้าต่างแรก (layers, units, dropout, learning rate) | [RS24] (จำนวนครั้งและช่วงค้นหา); Akiba et al. (2019) |
+| ปรับไฮเปอร์พารามิเตอร์ | Optuna TPE 50 trials ครั้งเดียวต่อพอร์ตบนหน้าต่างแรก; objective = MSE ชุดตรวจสอบเฉลี่ยของ LSTM ทั้งสามรุ่น × 3 seeds (450 fits ต่อพอร์ต) แล้วใช้ค่าชุดเดียวกับทุกรุ่น; บันทึกลง `tuning/optuna.db` จึงทำต่อได้ถ้า Colab หลุด | [RS24] (จำนวนครั้งและช่วงค้นหา; เปเปอร์ปรับบน LSTM ธรรมดา); Akiba et al. (2019) |
 | GARCH | R `rugarch`: เลือก order ด้วย AIC (p,q ≤ 4) บนชุดฝึก ประมาณใหม่ทุกวันในช่วงทดสอบ, normal QMLE + robust SE | [RS24]; Ghalanos (rugarch); Bollerslev & Wooldridge (1992) |
 | ความแม่นยำ | QLIKE (หลัก), MSE, DM + HLN, MCS | Patton (2011); Diebold & Mariano (1995); Hansen et al. (2011) |
 | ความเสี่ยง | VaR 1 วัน 95%/99%, Kupiec, Christoffersen | Kupiec (1995); Christoffersen (1998) |
@@ -74,7 +76,7 @@ Repo นี้มีเฉพาะส่วนที่ใช้รันกา
 Robustness (ไม่บังคับ รันหลังผลหลักเสร็จ ใช้เวลาเท่าการรันหลัก):
 `python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_vixlag1 --override configs/robust_vix_lag1.yaml`
 
-ภาคผนวก SPY (รันหลังผลหลักเสร็จ ไม่ค้นไฮเปอร์พารามิเตอร์ใหม่):
+ภาคผนวก SPY (รันแยก ค้นไฮเปอร์พารามิเตอร์ของตัวเอง):
 `python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_spy --override configs/appendix_spy.yaml`
 
 ถ้า `configs/formal_v2.yaml` ยังมีสถานะ `DRAFT` ผลจะถูกติดป้าย **EXPLORATORY** ผลที่ใช้ในเล่มต้องมาจาก config ที่ตรึงแล้ว (`status: FROZEN`) และ commit ไว้ก่อนรัน
@@ -92,12 +94,12 @@ Robustness (ไม่บังคับ รันหลังผลหลัก�
 | `garch_r/R_observations.txt`, `R_F1–F3_*.png` | สรุปข้อสังเกตอัตโนมัติ, heatmap AIC, กราฟวินิจฉัย, order รายหน้าต่าง | 4.1, ภาคผนวก |
 | `tuning/optuna.json` | trials ทั้งหมดและค่าที่เลือก | 3.6 |
 | `results/T1_<arm>_accuracy.csv` | QLIKE, MSE, RMSE, MAE, log-RMSE | 4.2 |
-| `results/T2_<arm>_diebold_mariano.csv` | DM ทุกคู่ + CI ของคู่ VIX | 4.2–4.3 |
+| `results/T2_<arm>_diebold_mariano.csv` | DM ทุกคู่ (LSTM ทุกรุ่นเทียบกันเองและเทียบ HV/EWMA/GARCH) + CI ของคู่ VIX | 4.2–4.3 |
 | `results/T3_<arm>_mcs_qlike.csv` | Model Confidence Set | 4.2 |
 | `results/T4_<arm>_qlike_by_window.csv` | QLIKE แยกตามหน้าต่างทดสอบ | 4.4 |
 | `results/T5_<arm>_var.csv` | VaR | 4.5 |
 | `results/T6_<arm>_alerts.csv` | Confusion matrix, recall, precision, F1, AP, อัตราเตือนผิด FP/(FP+TN), สัดส่วนสัญญาณที่ผิด, Sarlin loss (+ ความไวของ τ และ μ) | 4.6 |
-| `results/T7_vix_ablation_holm.csv` | p-value ของคู่ VIX หลังปรับ Holm | 4.3 |
+| `results/T7_vix_ablation_holm.csv` | p-value ของคู่ VIX (LSTM-GARCH-VIX − LSTM-GARCH) | 4.3 |
 | `results/T8_backtest.csv`, `T9_backtest_sensitivity.csv` | CAGR, Sharpe, MaxDD, turnover, ต้นทุน, Sharpe test | 4.7 |
 | `figures/F1–F5_<arm>_*.png` | ข้อมูล, พยากรณ์, QLIKE รายหน้าต่าง, confusion matrix, NAV | บทที่ 4 |
 
@@ -105,7 +107,7 @@ Robustness (ไม่บังคับ รันหลังผลหลัก�
 ```
 run.py                       จุดเริ่มรัน (python run.py --help)
 configs/formal_v2.yaml       pre-registration: ทุกค่าพร้อมแหล่งอ้างอิง (ผลหลัก: พอร์ต 60/40)
-configs/appendix_spy.yaml    ภาคผนวก: พอร์ต SPY ด้วยไฮเปอร์พารามิเตอร์ของผลหลัก
+configs/appendix_spy.yaml    ภาคผนวก: พอร์ต SPY (Optuna study แยก)
 configs/synthetic_test.yaml  ค่าขนาดเล็กสำหรับทดสอบระบบด้วยข้อมูลสังเคราะห์
 src/volvix/data.py           อ่านไฟล์ Yahoo/Cboe/French → panel, Y, ตรวจคุณภาพ
 src/volvix/windows.py        หน้าต่างเลื่อน + purge + ตรวจการซ้อนของ Y
@@ -123,7 +125,7 @@ tests/test_core.py           target, purge, scaler, จุดตัด, จั�
 python -m pytest -q
 python run.py --synthetic --root /tmp/vx --run-name synth   # ต้องมี R + rugarch
 ```
-ตรวจกับข้อมูลสังเคราะห์ (หน้าต่างแรก แขน b6040) แล้ว: ค่าพยากรณ์ GARCH จาก R กับจาก Python (`arch`) ต่างกันไม่เกิน 0.04 จุดร้อยละของความผันผวนต่อปี
+ตรวจกับข้อมูลสังเคราะห์ (หน้าต่างแรก แขน b6040) แล้ว: ค่าพยากรณ์ GARCH จาก R กับจาก Python (`arch`) ต่างกันไม่เกิน 0.04 จุดร้อยละของความผันผวนต่อปี (ตรวจโค้ดเท่านั้น ผลในเล่มใช้ R)
 
 ## 6. งานก่อนหน้า
 formal_v1 (พอร์ต 5 ETF ปี 2008–2025) เป็นการศึกษานำร่อง ดูโค้ดและ protocol ได้ที่ commit `892dcc7`

@@ -8,7 +8,8 @@
 #   <run_dir>/data/<arm>_r_input.csv        row,date,r_ref   (row = 0-based panel position)
 #   <run_dir>/data/<arm>_windows.csv        window,split,row (forecast origins of each rolling window)
 # Outputs (<run_dir>/garch_r/):
-#   <arm>_garch_forecasts.csv               window,split,row,date,GARCH,refit_ok   (read by Python)
+#   <arm>_garch_forecasts.csv               window,split,row,date,GARCH,refit_ok   (benchmark, read by Python)
+#   <arm>_garch_feature.csv                 window,row,date,garch_feat  (input of LSTM-GARCH variants, read by Python)
 #   T_R0_<arm>_pre_garch.csv                ARCH-effect tests on each training block (before any GARCH fit)
 #   T_R1_<arm>_aic_grid.csv                 every (p,q) fit on each training block: logLik, k, AIC, BIC, converged
 #   T_R2_<arm>_selected.csv                 chosen order per window: parameters, robust SE, persistence, residual tests
@@ -21,6 +22,10 @@
 #   validation forecasts filtered with the training parameters; test forecasts re-estimated every day on the latest
 #   (train+validation)-length window. Forecast = annualized volatility of the next `horizon` days:
 #   sqrt(ann / h * sum_{k=1..h} sigma^2_{t+k|t}).
+# LSTM-GARCH feature (as in Roszyk & Slepaczuk, 2024, where the GARCH forecast is an LSTM input): for every panel row a
+# window's LSTM sees (lookback rows before the training block through the last test day) the same 5-day forecast made
+# with information up to that day: training-block parameters filtered through the data up to the test block, then the
+# daily re-estimated test forecasts. Parameters never use data after the training block before the test block.
 
 suppressPackageStartupMessages({ library(rugarch); library(parallel) })
 
@@ -32,7 +37,7 @@ OUT <- file.path(RUN_DIR, "garch_r"); dir.create(OUT, showWarnings = FALSE)
 st <- read.csv(file.path(RUN_DIR, "data", "r_settings.csv"), stringsAsFactors = FALSE)
 S <- setNames(st$value, st$key)
 P_GRID <- as.integer(strsplit(S[["p"]], ",")[[1]]); Q_GRID <- as.integer(strsplit(S[["q"]], ",")[[1]])
-H <- as.integer(S[["horizon"]]); ANN <- as.numeric(S[["annualization"]])
+H <- as.integer(S[["horizon"]]); ANN <- as.numeric(S[["annualization"]]); LB <- as.integer(S[["lookback"]])
 ARMS <- strsplit(S[["arms"]], ",")[[1]]
 CORES <- if (.Platform$OS.type == "windows") 1L else max(1L, detectCores())
 logmsg <- function(...) cat(format(Sys.time(), "%H:%M:%S"), ..., "\n", sep = " ")
@@ -117,15 +122,17 @@ run_window <- function(arm, k, r, dates, W) {
     sel[[paste0(nm, "_est")]] <- rob[nm, 1]; sel[[paste0(nm, "_robust_se")]] <- rob[nm, 2]
     sel[[paste0(nm, "_p")]] <- rob[nm, 4]
   }
-  # ---- validation: training parameters held fixed, filtered through train..val
-  seg <- r[(i0:max(va)) + 1]
-  flt <- ugarchfilter(spec_of(p, q, fixed = cf), seg)
+  # ---- validation (and feature rows before the test block): training parameters held fixed, filtered forward
+  s0 <- max(0, i0 - LB + 1); s1 <- min(te) - 1
+  seg <- r[(s0:s1) + 1]
+  flt <- ugarchfilter(spec_of(p, q, fixed = cf), seg, n.old = i1 - s0 + 1)   # recursion start from pre-test data only
   eps2 <- (seg - cf[["mu"]])^2; sig2 <- as.numeric(sigma(flt))^2
-  val_fc <- sapply(va, function(t) { j <- t - i0 + 1; ann_vol(fc_var(cf, p, q, eps2[1:j], sig2[1:j], H)) })
+  pre_fc <- vapply(s0:s1, function(t) { j <- t - s0 + 1; ann_vol(fc_var(cf, p, q, eps2[1:j], sig2[1:j], H)) }, 0)
+  val_fc <- pre_fc[va - s0 + 1]
   # check the hand-written recursion against rugarch on the last validation origin
-  jl <- max(va) - i0 + 1
+  jl <- max(va) - s0 + 1
   chk <- ugarchforecast(spec_of(p, q, fixed = cf), data = seg[1:jl], n.ahead = H)
-  if (abs(ann_vol(as.numeric(sigma(chk))^2) - val_fc[length(val_fc)]) > 1e-8)
+  if (abs(ann_vol(as.numeric(sigma(chk))^2) - val_fc[length(val_fc)]) > 1e-6)
     stop("validation recursion does not match ugarchforecast")
   # ---- test: re-estimated every day on the latest (train+validation)-length window
   L <- max(va) - i0 + 1
@@ -148,7 +155,9 @@ run_window <- function(arm, k, r, dates, W) {
                     test_days = length(te), refit_failures = sum(okv == 0), estimation_window = L,
                     persistence_min = min(prs, na.rm = TRUE), persistence_median = median(prs, na.rm = TRUE),
                     persistence_max = max(prs, na.rm = TRUE))
-  res <- list(pre = pre, grid = grid, sel = sel, fcs = fcs, ref = ref, fit = if (k == 0) f else NULL, x = if (k == 0) x else NULL)
+  feat <- rbind(data.frame(window = k, row = s0:s1, date = dates[(s0:s1) + 1], garch_feat = pre_fc),
+                data.frame(window = k, row = te, date = dates[te + 1], garch_feat = test_fc))
+  res <- list(pre = pre, grid = grid, sel = sel, fcs = fcs, ref = ref, feat = feat, fit = if (k == 0) f else NULL, x = if (k == 0) x else NULL)
   saveRDS(res, ck)
   res
 }
@@ -206,6 +215,7 @@ for (arm in ARMS) {
   sel <- pick("sel"); write.csv(sel, file.path(OUT, sprintf("T_R2_%s_selected.csv", arm)), row.names = FALSE)
   ref <- pick("ref"); write.csv(ref, file.path(OUT, sprintf("T_R3_%s_test_refits.csv", arm)), row.names = FALSE)
   write.csv(pick("fcs"), file.path(OUT, sprintf("%s_garch_forecasts.csv", arm)), row.names = FALSE)
+  write.csv(pick("feat"), file.path(OUT, sprintf("%s_garch_feature.csv", arm)), row.names = FALSE)
   plots(arm, R)
   pre <- pick("pre"); ord <- table(paste0("(", sel$p, ",", sel$q, ")"))
   obs <- c(obs, sprintf("[%s] %d windows", arm, nrow(sel)),

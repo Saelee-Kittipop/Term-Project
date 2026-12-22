@@ -1,5 +1,6 @@
-"""LSTM of [RS24]: inputs log returns + lagged volatility (+ VIX close in model B), lookback 22, Min-Max scaling
-fitted on the training block, MSE loss, Adam, batch 64, 100 epochs, early stopping patience 10."""
+"""LSTM variants of [RS24]: LSTM (log returns + lagged volatility), LSTM-GARCH (+ GARCH volatility forecast) and
+LSTM-GARCH-VIX (+ VIX close); lookback 22, Min-Max scaling fitted on the training block, MSE loss, Adam, batch 64,
+100 epochs, early stopping patience 10."""
 from __future__ import annotations
 
 import gc
@@ -12,9 +13,15 @@ from torch import nn
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def feature_columns(panel: pd.DataFrame, assets: list[str], model: str) -> list[str]:
-    cols = [f"lr_{a}" for a in assets] + ["lagged_vol"]
-    return cols + ["vix"] if model == "B" else cols
+FEATURE = {"lagged_vol": ["lagged_vol"], "garch_vol": ["garch"], "vix_close": ["vix"]}
+
+
+def feature_columns(assets: list[str], spec: list[str]) -> list[str]:
+    """Panel columns for a variant spec such as [log_returns, lagged_vol, garch_vol, vix_close]."""
+    cols = []
+    for f in spec:
+        cols += [f"lr_{a}" for a in assets] if f == "log_returns" else FEATURE[f]
+    return cols
 
 
 class MinMax:
@@ -93,10 +100,18 @@ def fit_predict(Xtr, ytr, Xva, yva, Xpred_list, hp: dict, seed: int, cfg: dict) 
     return outs, info
 
 
-def window_arrays(panel: pd.DataFrame, w, assets: list[str], model: str, lookback: int):
-    cols = feature_columns(panel, assets, model)
+def window_arrays(panel: pd.DataFrame, w, assets: list[str], spec: list[str], lookback: int, garch=None):
+    """garch: per-window GARCH volatility feature on the panel rows (from r/garch_formal_v2.R), NaN elsewhere."""
+    cols = feature_columns(assets, spec)
+    if "garch" in cols:
+        if garch is None:
+            raise ValueError("variant needs the GARCH feature from the R stage")
+        panel = panel.assign(garch=garch)
     F = panel[cols].to_numpy(float)
     fit_rows = np.arange(w.train[0] - lookback + 1, w.train[-1] + 1)
+    need = np.arange(w.train[0] - lookback + 1, w.test[-1] + 1)
+    if np.isnan(F[need]).any():
+        raise ValueError(f"window {w.k}: missing feature values in {cols}")
     sc = MinMax().fit(F[fit_rows])
     Fs = sc.transform(F)
     y = panel["y"].to_numpy(float)
@@ -105,12 +120,17 @@ def window_arrays(panel: pd.DataFrame, w, assets: list[str], model: str, lookbac
     return X, Y, {"columns": cols, "min": sc.lo.tolist(), "max": sc.hi.tolist()}
 
 
-def tune(panel: pd.DataFrame, w, assets: list[str], cfg: dict, log=print) -> dict:
-    """Optuna TPE on the validation MSE of the first window, averaged over models A and B and the seeds."""
+def tune(panel: pd.DataFrame, w, assets: list[str], cfg: dict, garch=None, storage: str | None = None,
+         log=print) -> dict:
+    """Optuna TPE on the validation MSE of the first window, averaged over the tuned variants and the seeds.
+    With `storage` (SQLite file) a study cut short by a disconnect resumes with the trials already done."""
     import optuna
-    sp = cfg["lstm"]["tuning"]["space"]
+    tc = cfg["lstm"]["tuning"]
+    sp = tc["space"]
     L = cfg["features"]["lookback"]
-    data = {m: window_arrays(panel, w, assets, m, L) for m in ("A", "B")}
+    variants = cfg["features"]["variants"]
+    names = list(variants) if tc.get("variants", "all") == "all" else list(tc["variants"])
+    data = {m: window_arrays(panel, w, assets, variants[m], L, garch) for m in names}
 
     def objective(trial):
         hp = {"layers": trial.suggest_categorical("layers", sp["layers"]),
@@ -118,7 +138,7 @@ def tune(panel: pd.DataFrame, w, assets: list[str], cfg: dict, log=print) -> dic
               "dropout": trial.suggest_categorical("dropout", sp["dropout"]),
               "learning_rate": trial.suggest_categorical("learning_rate", sp["learning_rate"])}
         vals = []
-        for m in ("A", "B"):
+        for m in names:
             X, Y, _ = data[m]
             for s in cfg["lstm"]["seeds"]:
                 _, info = fit_predict(X["train"], Y["train"], X["val"], Y["val"], [], hp, s, cfg)
@@ -126,8 +146,14 @@ def tune(panel: pd.DataFrame, w, assets: list[str], cfg: dict, log=print) -> dic
         return float(np.mean(vals))
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    study = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=2026))
-    study.optimize(objective, n_trials=cfg["lstm"]["tuning"]["trials"],
+    study = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=2026),
+                                storage=storage, study_name="formal_v2_lstm", load_if_exists=storage is not None)
+    done = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
+    if done:
+        log(f"  resume Optuna study: {done} trials already complete")
+    study.optimize(objective, n_trials=max(0, tc["trials"] - done),
                    callbacks=[lambda s, t: log(f"  trial {t.number}: {t.value:.6g} {t.params}")])
-    trials = [{"number": t.number, "value": t.value, **t.params} for t in study.trials]
-    return {"best_params": study.best_params, "best_value": study.best_value, "trials": trials}
+    trials = [{"number": t.number, "value": t.value, **t.params} for t in study.trials
+              if t.state == optuna.trial.TrialState.COMPLETE]
+    return {"best_params": study.best_params, "best_value": study.best_value, "trials": trials,
+            "tuned_variants": names, "runs_per_trial": len(names) * len(cfg["lstm"]["seeds"])}

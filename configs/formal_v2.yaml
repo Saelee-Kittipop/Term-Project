@@ -47,8 +47,10 @@ target:                          # project rule: forward 5-day sample SD x sqrt(
 features:                        # [RS24] Table 1
   lookback: 22                   # [RS24] "lookback period of 22-time steps"
   vol_window: 22                 # [RS24] 22-day rolling SD = "lagged volatility"
-  model_A: [log_returns, lagged_vol]
-  model_B: [log_returns, lagged_vol, vix_close]   # [RS24] VIX close; only difference between A and B
+  variants:                      # [RS24] the three LSTM models of the anchor, same order
+    LSTM: [log_returns, lagged_vol]
+    LSTM_GARCH: [log_returns, lagged_vol, garch_vol]             # + GARCH volatility forecast (from R)
+    LSTM_GARCH_VIX: [log_returns, lagged_vol, garch_vol, vix_close]   # + VIX close; VIX effect = this vs LSTM_GARCH
   vix_lag: 0                     # 0 = VIX close of day t (as [RS24]); robustness run uses 1 (configs/robust_vix_lag1.yaml)
   scaler: minmax                 # [RS24] Min-Max fitted on the current training segment
 
@@ -79,8 +81,11 @@ lstm:
   tuning:
     method: optuna_tpe           # DEVIATION: [RS24] random search; Optuna requested by the advisor [A19]
     trials: 50                   # [RS24]
-    arm: b6040                   # [RS24] tunes once on the first in-sample block; shared by A and B
-    reuse_from: null             # appendix run sets this to the main run name (no re-tuning)
+    arm: b6040                   # [RS24] tunes once on the first in-sample block, then holds it fixed
+    variants: all                # objective = mean validation MSE of ALL three variants x 3 seeds (450 fits);
+                                 # DEVIATION: [RS24] tuned the plain LSTM only. One shared set keeps the variants
+                                 # comparable (differences come from the inputs, not from model capacity)
+    reuse_from: null             # optional: copy the hyperparameters of another run instead of tuning
     space: {layers: [1, 2, 3], units: [32, 64, 128], dropout: [0.0, 0.1, 0.2, 0.3],
             learning_rate: [0.0001, 0.001, 0.01]}   # [RS24] search dimensions
 

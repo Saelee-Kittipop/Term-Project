@@ -12,9 +12,9 @@ import pandas as pd
 plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
                      "grid.alpha": 0.25, "legend.frameon": False, "savefig.dpi": 200})
 COL = {"y": "#222222", "HV": "#9e9e9e", "EWMA": "#7b8fa1", "GARCH": "#e07b39", "HAR": "#8c6d31", "HAR_IV": "#bcbd22",
-       "LSTM_A": "#4c72b0", "LSTM_B": "#1b9e77", "BuyHold": "#222222"}
+       "LSTM": "#4c72b0", "LSTM_GARCH": "#8172b3", "LSTM_GARCH_VIX": "#1b9e77", "BuyHold": "#222222"}
 LBL = {"y": "Actual Y (realized vol, next 5 days)", "HV": "HV22", "EWMA": "EWMA (λ=0.94)", "GARCH": "GARCH (AIC order)",
-       "HAR": "HAR", "HAR_IV": "HAR-IV (+VIX)", "LSTM_A": "LSTM Model A (no VIX)", "LSTM_B": "LSTM Model B (+VIX)",
+       "HAR": "HAR", "HAR_IV": "HAR-IV (+VIX)", "LSTM": "LSTM", "LSTM_GARCH": "LSTM-GARCH (no VIX)", "LSTM_GARCH_VIX": "LSTM-GARCH (with VIX)",
        "BuyHold": "Buy & hold reference"}
 ARM = {"b6040": "60/40 portfolio (SPY/IEF)", "spy": "SPY (anchor replication)"}
 
@@ -47,7 +47,7 @@ def make_all(run) -> None:
 
         # F2 forecast vs actual (same axes in both panels)
         fig, axs = plt.subplots(2, 1, figsize=(9, 5.4), sharex=True, sharey=True)
-        panels = (["GARCH", "LSTM_A", "LSTM_B"], [m for m in run.base_models if m != "GARCH"])
+        panels = (["GARCH", "LSTM_GARCH", "LSTM_GARCH_VIX"], ["HV", "EWMA", "LSTM"])
         for a, models in zip(axs, panels):
             a.plot(te.index, te["y"] * 100, lw=0.5, color=COL["y"], alpha=0.5, label=LBL["y"])
             for m in models:
@@ -61,7 +61,7 @@ def make_all(run) -> None:
         # F3 QLIKE by test window
         pw = pd.read_csv(run.dir / "results" / f"T4_{arm}_qlike_by_window.csv")
         fig, ax = plt.subplots(figsize=(9, 3.2))
-        for m in [m for m in ["GARCH", "HAR_IV", "LSTM_A", "LSTM_B"] if m in run.models]:
+        for m in [m for m in ["GARCH", "LSTM", "LSTM_GARCH", "LSTM_GARCH_VIX"] if m in run.models]:
             ax.plot(pd.to_datetime(pw["start"]), pw[m], marker="o", ms=3, lw=1, color=COL[m], label=LBL[m])
         ax.set_ylabel("QLIKE (lower = better)"); ax.legend(ncol=4, fontsize=7.5); _years(ax)
         fig.savefig(out / f"F3_{arm}_qlike_by_window.png", bbox_inches="tight"); plt.close(fig)
@@ -89,7 +89,7 @@ def make_all(run) -> None:
         # F5 NAV, drawdown and weight
         nav = pd.read_parquet(run.dir / "results" / f"{arm}_nav.parquet")
         fig, axs = plt.subplots(3, 1, figsize=(9, 6.5), sharex=True, gridspec_kw={"height_ratios": [2, 1, 1]})
-        for k in ["BuyHold", "GARCH", "LSTM_A", "LSTM_B"]:
+        for k in ["BuyHold", "GARCH", "LSTM", "LSTM_GARCH_VIX"]:
             n = nav[(k, "nav")]
             axs[0].plot(n.index, n * 100, lw=1, color=COL[k], label=LBL[k])
             axs[1].plot(n.index, (n / n.cummax() - 1) * 100, lw=0.8, color=COL[k])

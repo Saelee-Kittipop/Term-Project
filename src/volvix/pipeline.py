@@ -22,15 +22,14 @@ from . import evaluate as E
 from . import lstm as N
 from .windows import check_no_overlap, eligible_origins, make_windows
 
-DL_MODELS = ["LSTM_A", "LSTM_B"]
-
-
-def model_lists(cfg: dict) -> tuple[list[str], list[str], list[tuple[str, str]]]:
-    """Benchmarks, all models and VIX ablation pairs implied by the config (HAR / HAR-IV are optional)."""
+def model_lists(cfg: dict):
+    """Benchmarks, LSTM variants, all models, VIX ablation pairs and the other LSTM-vs-LSTM pairs."""
     b = cfg["baselines"]
     base = ["HV", "EWMA", "GARCH"] + (["HAR"] if b.get("har") else []) + (["HAR_IV"] if b.get("har_iv") else [])
-    pairs = [("LSTM_B", "LSTM_A")] + ([("HAR_IV", "HAR")] if b.get("har") and b.get("har_iv") else [])
-    return base, base + DL_MODELS, pairs
+    dl = list(cfg["features"]["variants"])
+    pairs = [("LSTM_GARCH_VIX", "LSTM_GARCH")] + ([("HAR_IV", "HAR")] if b.get("har") and b.get("har_iv") else [])
+    dl_pairs = [(a, c) for i, a in enumerate(dl) for c in dl[:i] if (a, c) not in pairs]
+    return base, dl, base + dl, pairs, dl_pairs
 
 
 def _json(path: Path, obj) -> None:
@@ -61,7 +60,7 @@ class Run:
         self.label = "FORMAL" if cfg.get("status") == "FROZEN" and not exploratory else "EXPLORATORY"
         self.arms = list(cfg.get("run_arms") or cfg["arms"])   # portfolios run in this call
         self.panels, self.windows = {}, {}
-        self.base_models, self.models, self.vix_pairs = model_lists(cfg)
+        self.base_models, self.dl_models, self.models, self.vix_pairs, self.dl_pairs = model_lists(cfg)
         self.garch_engine = cfg["baselines"]["garch"].get("engine", "python")
 
     # ------------------------------------------------------------------ stage: data
@@ -115,9 +114,10 @@ class Run:
         rows = [pd.DataFrame({"window": w.k, "split": s, "row": getattr(w, s)}) for w in ws for s in ("train", "val", "test")]
         pd.concat(rows).to_csv(d / f"{arm}_windows.csv", index=False)
         g = self.cfg["baselines"]["garch"]
-        pd.DataFrame({"key": ["p", "q", "horizon", "annualization", "arms", "dist"],
+        pd.DataFrame({"key": ["p", "q", "horizon", "annualization", "arms", "dist", "lookback"],
                       "value": [",".join(map(str, g["p"])), ",".join(map(str, g["q"])), self.cfg["target"]["horizon"],
-                                self.cfg["target"]["annualization"], ",".join(self.arms), g["dist"]]}
+                                self.cfg["target"]["annualization"], ",".join(self.arms), g["dist"],
+                                self.cfg["features"]["lookback"]]}
                      ).to_csv(d / "r_settings.csv", index=False)
 
     # ------------------------------------------------------------------ stage: GARCH in R (rugarch)
@@ -130,7 +130,8 @@ class Run:
         if rs is None:
             raise SystemExit("Rscript not found. Install R and rugarch (see README), or run r/garch_formal_v2.R in RStudio.")
         script = Path(__file__).resolve().parents[2] / "r" / "garch_formal_v2.R"
-        if all((self.dir / "garch_r" / f"{a}_garch_forecasts.csv").exists() for a in self.arms):
+        if all((self.dir / "garch_r" / f"{a}_{kind}.csv").exists() for a in self.arms
+               for kind in ("garch_forecasts", "garch_feature")):
             self.log("[garch_r] reuse existing R output")
             return
         t0 = time.time()
@@ -145,6 +146,21 @@ class Run:
             raise SystemExit(f"{f} not found: run the stage garch_r (or r/garch_formal_v2.R in RStudio) first")
         g = pd.read_csv(f, parse_dates=["date"])
         return g.set_index(["window", "split", "date"])["GARCH"]
+
+    def _garch_feat(self, arm: str, k: int) -> np.ndarray:
+        """GARCH volatility feature for LSTM-GARCH variants: real-time values on the panel rows of window k."""
+        f = self.dir / "garch_r" / f"{arm}_garch_feature.csv"
+        if not f.exists():
+            raise SystemExit(f"{f} not found: run the stage garch_r first")
+        if not hasattr(self, "_gf"):
+            self._gf = {}
+        if arm not in self._gf:
+            self._gf[arm] = pd.read_csv(f)
+        g = self._gf[arm]
+        g = g[g["window"] == k]
+        out = np.full(len(self.panels[arm]), np.nan)
+        out[g["row"].to_numpy()] = g["garch_feat"].to_numpy()
+        return out
 
     # ------------------------------------------------------------------ stage: diagnostics (training block of window 0)
     def stage_diagnostics(self):
@@ -197,9 +213,13 @@ class Run:
             self.log(f"[tune] reuse hyperparameters of run '{src}': {self.hp}")
             return self.hp
         arm = tcfg.get("arm", self.arms[0])
+        if arm not in self.arms:
+            raise SystemExit(f"tuning arm '{arm}' is not in run_arms {self.arms}")
         assets = list(self.cfg["arms"][arm]["weights"])
+        f.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.time()
-        res = N.tune(self.panels[arm], self.windows[arm][0], assets, self.cfg, log=self.log)
+        res = N.tune(self.panels[arm], self.windows[arm][0], assets, self.cfg, garch=self._garch_feat(arm, 0),
+                     storage=f"sqlite:///{self.dir / 'tuning' / 'optuna.db'}", log=self.log)
         res["seconds"] = time.time() - t0
         res["arm"], res["device"] = arm, str(N.DEVICE)
         _json(f, res)
@@ -235,16 +255,17 @@ class Run:
                         s, _ = B.har_window(p, w, cfg, iv)
                         out[name] = s.iloc[rows].to_numpy()
                 info = {"garch": ginfo, "lstm": {}}
-                for m in ("A", "B"):
-                    X, Y, scal = N.window_arrays(p, w, assets, m, L)
+                gfeat = self._garch_feat(arm, w.k)
+                for m, spec in cfg["features"]["variants"].items():
+                    X, Y, scal = N.window_arrays(p, w, assets, spec, L, gfeat)
                     preds = []
                     for seed in cfg["lstm"]["seeds"]:
                         (pv, pt), fi = N.fit_predict(X["train"], Y["train"], X["val"], Y["val"], [X["val"], X["test"]],
                                                      self.hp, seed, cfg)
                         preds.append(np.concatenate([pv, pt]))
-                        out[f"LSTM_{m}_s{seed}"] = preds[-1]
+                        out[f"{m}_s{seed}"] = preds[-1]
                         info["lstm"][f"{m}_s{seed}"] = fi
-                    out[f"LSTM_{m}"] = np.mean(preds, axis=0)
+                    out[m] = np.mean(preds, axis=0)
                     info["lstm"][f"{m}_scaler"] = scal
                 f.parent.mkdir(exist_ok=True)
                 out.to_parquet(f)
@@ -279,7 +300,7 @@ class Run:
             mt.to_csv(res_dir / f"T1_{arm}_accuracy.csv", index=False)
             Ls = {m: E.losses(y, F[m]) for m in self.models}
             dm_rows = []
-            pairs = self.vix_pairs + [(d, b) for d in DL_MODELS for b in self.base_models]
+            pairs = self.vix_pairs + self.dl_pairs + [(d, b) for d in self.dl_models for b in self.base_models]
             for a, b in pairs:
                 for loss in ("qlike", "se_var", "log_se"):
                     r = E.diebold_mariano(Ls[a][loss], Ls[b][loss], cfg["target"]["horizon"], ev["dm"]["hac_lag"])
