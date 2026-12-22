@@ -106,6 +106,8 @@ portfolio:
   sigma_target: train_window_vol # ann. SD of reference returns in the window's training segment ([MM17], past data only)
   max_weight: 1.0                # w = min(1, sigma_target / yhat): no leverage
   cash: rf                       # [MM17]
+  primary_metric: sharpe         # fixed before the run: Sharpe vs buy-and-hold, Ledoit-Wolf HAC test [MM17][LW08];
+                                 # MaxDD, CAGR, turnover and total cost are always reported as secondary
   band: 0.05                     # [L99] daily monitoring, trade only outside the band; size from [JKZ10]
   trade_to: band_edge            # [L99]
   signal_delay: 1                # forecast after close t, trade at close t+1
