@@ -176,17 +176,20 @@ def alert_metrics(h, a, score, mu: float | None = None) -> dict:
 
 
 # ============================================================ layer 3: economic value
-def backtest(dates, r_ref, rf, yhat, sigma_target, band, cost_bps, max_w=1.0, assets_r=None, weights=None):
+def backtest(dates, r_ref, rf, yhat, sigma_target, band, cost_bps, max_w=1.0, assets_r=None, weights=None,
+             monitor_every: int = 1):
     """Volatility targeting [MM17][HV18]. Target w* = min(max_w, sigma_target/yhat) is computed after close t and
     traded at close t+1 (signal delay 1), only when |w* - w| > band, and then to the band edge [L99].
     Cash earns rf [MM17]. Costs = |traded weight| x NAV x cost; a multi-asset risky sleeve is rebalanced daily to
-    its fixed weights and that turnover is charged too. Row i = state after the close of day i."""
+    its fixed weights and that turnover is charged too. Row i = state after the close of day i.
+    monitor_every > 1: the band rule is checked only every k-th trading day after the first trade (periodic
+    monitoring as in Jaconetti et al., 2010); weights drift in between."""
     n = len(r_ref)
     c = cost_bps / 1e4
     wa = None if weights is None else np.asarray(weights, float)
     nav, w = 1.0, 0.0
     navs, ws, costs = np.zeros(n), np.zeros(n), np.zeros(n)
-    started = False
+    started, i0 = False, None
     for i in range(n):
         if i > 0:                                            # 1) earn day i with the weight held since close i-1
             g_r, g_c = 1 + r_ref[i], 1 + rf[i]
@@ -201,7 +204,9 @@ def backtest(dates, r_ref, rf, yhat, sigma_target, band, cost_bps, max_w=1.0, as
         if i > 0 and np.isfinite(yhat[i - 1]) and np.isfinite(sigma_target[i - 1]):   # 2) trade at close i
             tgt = min(max_w, sigma_target[i - 1] / max(yhat[i - 1], EPS))
             if not started:
-                new, started = tgt, True
+                new, started, i0 = tgt, True, i
+            elif monitor_every > 1 and (i - i0) % monitor_every != 0:
+                new = w
             elif abs(tgt - w) > band:
                 new = tgt - band if tgt > w else tgt + band
             else:

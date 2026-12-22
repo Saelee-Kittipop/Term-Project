@@ -79,7 +79,7 @@ Robustness (ไม่บังคับ รันหลังผลหลัก�
 ภาคผนวก SPY (รันแยก ค้นไฮเปอร์พารามิเตอร์ของตัวเอง):
 `python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_spy --override configs/appendix_spy.yaml`
 
-ถ้า `configs/formal_v2.yaml` ยังมีสถานะ `DRAFT` ผลจะถูกติดป้าย **EXPLORATORY** ผลที่ใช้ในเล่มต้องมาจาก config ที่ตรึงแล้ว (`status: FROZEN`) และ commit ไว้ก่อนรัน
+`configs/formal_v2.yaml` **ตรึงแล้ว (`status: FROZEN`) เมื่อ 23 ธ.ค. 2026** ก่อนการรันจริงครั้งแรก การแก้ไฟล์นี้หลังจากนี้นับเป็น protocol เวอร์ชันใหม่ และต้องรายงานในเล่ม
 
 ## 4. ผลลัพธ์ที่ได้ (`runs/formal_v2/`)
 | ไฟล์ | เนื้อหา | ใช้ในเล่ม |

@@ -377,8 +377,9 @@ class Run:
             sig = sig.ffill()
             r_ref, rf = p["r_ref"].reindex(days).to_numpy(), p["rf"].reindex(days).fillna(0).to_numpy()
             ar = p[[f"r_{a}" for a in assets]].reindex(days).to_numpy()
-            def run(yh, band=pc["band"], cost=pc["cost_bps"]):
-                return E.backtest(days, r_ref, rf, yh, sig.to_numpy(), band, cost, pc["max_weight"], ar, wts)
+            def run(yh, band=pc["band"], cost=pc["cost_bps"], every=1):
+                return E.backtest(days, r_ref, rf, yh, sig.to_numpy(), band, cost, pc["max_weight"], ar, wts,
+                                  monitor_every=every)
             bh = run(sig.to_numpy())                                   # w = 1 every day
             navs = {"BuyHold": bh}
             for m in self.models:
@@ -395,11 +396,16 @@ class Run:
                 navs[f"{m}_static"] = run(pd.Series(st, index=days).ffill().to_numpy())
                 for c in pc["cost_sensitivity"]:
                     r_ = run(yh, cost=c)
-                    sens_rows.append({"arm": arm, "model": m, "cost_bps": c, "band": pc["band"],
+                    sens_rows.append({"arm": arm, "model": m, "cost_bps": c, "band": pc["band"], "monitor_every": 1,
                                       **E.perf(r_["nav"], p["rf"], r_["w"], r_["cost"], c)})
                 for b in pc["band_sensitivity"]:
                     r_ = run(yh, band=b)
-                    sens_rows.append({"arm": arm, "model": m, "cost_bps": pc["cost_bps"], "band": b,
+                    sens_rows.append({"arm": arm, "model": m, "cost_bps": pc["cost_bps"], "band": b, "monitor_every": 1,
+                                      **E.perf(r_["nav"], p["rf"], r_["w"], r_["cost"], pc["cost_bps"])})
+                for k in pc.get("monitor_sensitivity", []):     # periodic monitoring [JKZ10], base band and cost
+                    r_ = run(yh, every=k)
+                    sens_rows.append({"arm": arm, "model": m, "cost_bps": pc["cost_bps"], "band": pc["band"],
+                                      "monitor_every": k,
                                       **E.perf(r_["nav"], p["rf"], r_["w"], r_["cost"], pc["cost_bps"])})
             ex_bh = bh["nav"].pct_change().dropna() - p["rf"].reindex(bh.index[1:]).fillna(0).to_numpy()
             for k, r_ in navs.items():

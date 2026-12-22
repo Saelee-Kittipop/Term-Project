@@ -1,5 +1,6 @@
 # formal_v2 PRE-REGISTRATION
-# status DRAFT -> the pipeline refuses a formal run. Set FROZEN (and commit) only after the author confirms.
+# status FROZEN on 2026-12-23 after the author confirmed the design, before any formal run. Any later change
+# to this file is a new protocol version and must be reported as such.
 # Every choice cites its source; DEVIATION marks a departure from the source and the reason.
 #
 # Sources
@@ -19,7 +20,7 @@
 # formal_v1 (5-ETF pilot) is reproducible from commit 892dcc7.
 
 protocol_version: "spx-6040-v2"
-status: DRAFT
+status: FROZEN
 
 data:
   start: "2000-01-03"            # [RS24] sample start; rows before are not used
@@ -114,3 +115,4 @@ portfolio:
   cost_bps: 15                   # Thai broker commission + 7% VAT (+ spread, SEC fee)
   cost_sensitivity: [5, 10, 20, 30]
   band_sensitivity: [0.0, 0.10, 0.20]
+  monitor_sensitivity: [5]       # [JKZ10] monitor periodically: check the band every 5 trading days (= horizon of Y)

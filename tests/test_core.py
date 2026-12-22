@@ -96,3 +96,17 @@ def test_alert_metrics_false_alarms():
     assert (m["TP"], m["FP"], m["FN"], m["TN"]) == (1, 1, 1, 3)
     assert np.isclose(m["false_alarm_rate"], 1 / 4) and np.isclose(m["false_alert_share"], 1 / 2)
     assert np.isclose(m["sarlin_loss"], 0.8 * 0.5 * 2 / 6 + 0.2 * 0.25 * 4 / 6)
+
+
+def test_backtest_periodic_monitoring():
+    n = 40
+    dates = pd.bdate_range("2020-01-01", periods=n)
+    r = np.zeros(n); rf = np.zeros(n); sig = np.full(n, 0.10)
+    yh = np.where(np.arange(n) % 2 == 0, 0.10, 0.20)      # target weight flips 1.0 / 0.5 every day
+    d1 = E.backtest(dates, r, rf, yh, sig, band=0.05, cost_bps=10)
+    d5 = E.backtest(dates, r, rf, yh, sig, band=0.05, cost_bps=10, monitor_every=5)
+    assert d5["cost"].sum() < d1["cost"].sum()
+    w = d5["w"].to_numpy()
+    changes = np.flatnonzero(np.abs(np.diff(w)) > 1e-12) + 1
+    first = np.flatnonzero(w > 0)[0]
+    assert all((c - first) % 5 == 0 for c in changes)    # trades only on monitoring days
