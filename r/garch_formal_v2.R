@@ -236,4 +236,7 @@ for (arm in ARMS) {
 }
 writeLines(obs, file.path(OUT, "R_observations.txt"))
 writeLines(capture.output(sessionInfo()), file.path(OUT, "sessionInfo.txt"))
+ins <- c("r_settings.csv", sprintf("%s_r_input.csv", ARMS), sprintf("%s_windows.csv", ARMS))
+write.csv(data.frame(file = ins, md5 = unname(tools::md5sum(file.path(RUN_DIR, "data", ins)))),
+          file.path(OUT, "inputs_md5.csv"), row.names = FALSE)   # lets Python check the R output matches its data
 cat(obs, sep = "\n")

@@ -126,19 +126,32 @@ class Run:
             self.log("[garch_r] engine is python; skipped")
             return
         import shutil
+        if all((self.dir / "garch_r" / f"{a}_{kind}.csv").exists() for a in self.arms
+               for kind in ("garch_forecasts", "garch_feature")):      # e.g. produced in RStudio and uploaded
+            self._check_r_inputs()
+            self.log("[garch_r] reuse existing R output (inputs match)")
+            return
         rs = shutil.which("Rscript")
         if rs is None:
             raise SystemExit("Rscript not found. Install R and rugarch (see README), or run r/garch_formal_v2.R in RStudio.")
         script = Path(__file__).resolve().parents[2] / "r" / "garch_formal_v2.R"
-        if all((self.dir / "garch_r" / f"{a}_{kind}.csv").exists() for a in self.arms
-               for kind in ("garch_forecasts", "garch_feature")):
-            self.log("[garch_r] reuse existing R output")
-            return
         t0 = time.time()
         proc = subprocess.run([rs, str(script), str(self.dir)], text=True)
         if proc.returncode != 0:
             raise SystemExit(f"R GARCH step failed (exit {proc.returncode})")
         self.log(f"[garch_r] done in {(time.time() - t0) / 60:.1f} min")
+
+    def _check_r_inputs(self) -> None:
+        """The R output must come from exactly the data/ files of this run (md5 written by the R script)."""
+        import hashlib
+        f = self.dir / "garch_r" / "inputs_md5.csv"
+        if not f.exists():
+            raise SystemExit(f"{f} not found: rerun r/garch_formal_v2.R on this run's data/ folder")
+        rec = pd.read_csv(f).set_index("file")["md5"]
+        for name, md5 in rec.items():
+            now = hashlib.md5((self.dir / "data" / name).read_bytes()).hexdigest()
+            if now != md5:
+                raise SystemExit(f"data/{name} changed since the R run: rerun r/garch_formal_v2.R")
 
     def _garch_r(self, arm: str) -> pd.DataFrame:
         f = self.dir / "garch_r" / f"{arm}_garch_forecasts.csv"

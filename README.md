@@ -65,9 +65,9 @@ LSTM มีสามรุ่นตามเปเปอร์หลัก ต�
 
 **GARCH ใน R:** notebook ติดตั้ง R และ `rugarch` ให้เอง แล้วรัน `r/garch_formal_v2.R` ในขั้น `garch_r` (CPU) ก่อน LSTM
 ถ้าอยากรันใน RStudio แทน:
-1. บน Colab รันเฉพาะขั้น data: `python run.py ... --stages data`
-2. ดาวน์โหลดโฟลเดอร์ `runs/formal_v2/data/` จาก Drive
-3. ใน RStudio: `install.packages("rugarch")` แก้ `RUN_DIR` บรรทัดบนของ `r/garch_formal_v2.R` ให้ชี้โฟลเดอร์ `formal_v2` แล้วกด Source
+1. บน Colab รันเซลล์ต่อ Drive, ดึงโค้ด และตรวจไฟล์ แล้วรันเซลล์ "สร้างเฉพาะข้อมูลสำหรับ R" (`--stages data`)
+2. ดาวน์โหลดโฟลเดอร์ `runs/formal_v2/data/` จาก Drive มาไว้ในโฟลเดอร์ `formal_v2` บนเครื่อง และดาวน์โหลด `r/garch_formal_v2.R` จาก GitHub
+3. ใน RStudio: `install.packages("rugarch")` แก้ `RUN_DIR` บรรทัดบนของสคริปต์ให้ชี้โฟลเดอร์ `formal_v2` แล้วกด Source
 4. อัปโหลดโฟลเดอร์ `garch_r/` ที่ได้กลับไปไว้ใน `runs/formal_v2/` บน Drive แล้วกด Run all บน Colab ระบบจะใช้ผลจาก R ที่มีอยู่
 
 ลิงก์ดาวน์โหลดไฟล์ Yahoo (ช่วง 1999-01-01 ถึง 2026-11-30 ใช้เฉพาะตั้งแต่ปี 2000):
