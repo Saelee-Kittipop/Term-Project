@@ -24,7 +24,7 @@ def ewma(panel: pd.DataFrame, lam: float, ann: int, init: int = 60) -> pd.Series
     return pd.Series(np.sqrt(v * ann), index=panel.index, name="EWMA")
 
 
-# ------------------------------------------------------------------ GARCH [RS24]
+# --- GARCH [RS24] ---
 def _fit(x: np.ndarray, p: int, q: int, start=None):
     from arch import arch_model
     m = arch_model(x, mean="Constant", vol="GARCH", p=p, q=q, dist="normal", rescale=False)
@@ -88,7 +88,7 @@ def garch_window(panel: pd.DataFrame, w, cfg: dict) -> tuple[pd.Series, dict]:
     return out, info
 
 
-# ------------------------------------------------------------------ HAR [C09] and HAR-IV [BCN11]
+# --- HAR [C09] and HAR-IV [BCN11] ---
 def har_design(panel: pd.DataFrame, ann: int, iv: bool) -> pd.DataFrame:
     r2 = panel["r_ref"] ** 2 * ann
     X = pd.DataFrame({"const": 1.0, "rv_d": r2, "rv_w": r2.rolling(5).mean(), "rv_m": r2.rolling(22).mean()}, index=panel.index)

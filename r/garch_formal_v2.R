@@ -1,36 +1,32 @@
-# GARCH benchmark for formal_v2, estimated with rugarch (Ghalanos).
+# GARCH benchmark for formal_v2 (rugarch package).
 #
-#   Colab : run.py runs this file in the stage "garch_r" (Rscript r/garch_formal_v2.R <run_dir>)
-#   RStudio: set RUN_DIR below to the run folder copied from Google Drive, then Source the file.
+# How to run
+#   Colab:   run.py calls this script in the "garch_r" stage: Rscript r/garch_formal_v2.R <run_dir>
+#   RStudio: set RUN_DIR below to the run folder downloaded from Google Drive, then click Source.
 #
-# Inputs  (written by the Python stage "data"):
-#   <run_dir>/data/r_settings.csv          key,value  (order grid, horizon, annualization, arms)
-#   <run_dir>/data/<arm>_r_input.csv        row,date,r_ref   (row = 0-based panel position)
-#   <run_dir>/data/<arm>_windows.csv        window,split,row (forecast origins of each rolling window)
-# Outputs (<run_dir>/garch_r/):
-#   <arm>_garch_forecasts.csv               window,split,row,date,GARCH,refit_ok   (benchmark, read by Python)
-#   <arm>_garch_feature.csv                 window,row,date,garch_feat  (input of LSTM-GARCH variants, read by Python)
-#   T_R0_<arm>_pre_garch.csv                ARCH-effect tests on each training block (before any GARCH fit)
-#   T_R1_<arm>_aic_grid.csv                 every (p,q) fit on each training block: logLik, k, AIC, BIC, converged
-#   T_R2_<arm>_selected.csv                 chosen order per window: parameters, robust SE, persistence, residual tests
-#   T_R3_<arm>_test_refits.csv              daily re-estimation in the test block: failures, persistence range
-#   R_F1_<arm>_aic_w00.png, R_F2_<arm>_diagnostics_w00.png, R_F3_<arm>_order_by_window.png
-#   R_observations.txt, sessionInfo.txt
+# Input (made by the Python "data" stage, in <run_dir>/data/)
+#   r_settings.csv       order grid, horizon, annualization, portfolios
+#   <arm>_r_input.csv    row, date, r_ref (row = 0-based position in the panel)
+#   <arm>_windows.csv    window, split, row (forecast origins of each rolling window)
 #
-# Method (configs/formal_v2.yaml, baselines.garch), following Roszyk & Slepaczuk (2024):
-#   constant mean, GARCH(p,q), normal QMLE; order by AIC over p,q in the configured grid on the training block;
-#   validation forecasts filtered with the training parameters; test forecasts re-estimated every day on the latest
-#   (train+validation)-length window. Forecast = annualized volatility of the next `horizon` days:
-#   sqrt(ann / h * sum_{k=1..h} sigma^2_{t+k|t}).
-# LSTM-GARCH feature (as in Roszyk & Slepaczuk, 2024, where the GARCH forecast is an LSTM input): for every panel row a
-# window's LSTM sees (lookback rows before the training block through the last test day) the same 5-day forecast made
-# with information up to that day: training-block parameters filtered through the data up to the test block, then the
-# daily re-estimated test forecasts. Parameters never use data after the training block before the test block.
+# Output (in <run_dir>/garch_r/)
+#   <arm>_garch_forecasts.csv   GARCH benchmark forecasts (read by Python)
+#   <arm>_garch_feature.csv     GARCH forecast used as an input of LSTM-GARCH (read by Python)
+#   T_R0 ... T_R3 tables        ARCH tests, AIC grid, chosen model and residual tests, daily refits
+#   R_F1 ... R_F3 figures, R_observations.txt, sessionInfo.txt, inputs_md5.csv
+#
+# Method (Roszyk & Slepaczuk, 2024; settings in configs/formal_v2.yaml)
+#   - constant mean GARCH(p,q), normal QMLE, order chosen by AIC on the training part of each window
+#   - validation: training parameters kept fixed, only filtered forward
+#   - test: re-estimated every day on the latest window of train+validation length
+#   - forecast = annualized volatility of the next h days: sqrt(ann / h * sum of sigma^2 for k = 1..h)
+#   - LSTM-GARCH input: for each day the LSTM sees, the forecast made with data up to that day only
+#     (training parameters before the test block, daily re-estimates inside it)
 
 suppressPackageStartupMessages({ library(rugarch); library(parallel) })
 
 args <- commandArgs(trailingOnly = TRUE)
-RUN_DIR <- if (length(args) >= 1) args[1] else "PATH/TO/vix_term_project/runs/formal_v2"   # <- RStudio users edit
+RUN_DIR <- if (length(args) >= 1) args[1] else "PATH/TO/vix_term_project/runs/formal_v2"   # RStudio: put your folder here
 stopifnot(dir.exists(file.path(RUN_DIR, "data")))
 OUT <- file.path(RUN_DIR, "garch_r"); dir.create(OUT, showWarnings = FALSE)
 
@@ -84,7 +80,7 @@ run_window <- function(arm, k, r, dates, W) {
                     mean = mean(x), sd = sd(x), skew = mean((x - mean(x))^3) / sd(x)^3,
                     excess_kurtosis = mean((x - mean(x))^4) / sd(x)^4 - 3, jarque_bera_p = jb_p(x),
                     ljung_box_r_10_p = lb_p(x), ljung_box_r2_10_p = lb_p(x^2), arch_lm_5_p = arch_lm_p(x - mean(x)))
-  # ---- order selection on the training block
+  # order selection on the training part
   grid <- list(); fits <- list()
   for (p in P_GRID) for (q in Q_GRID) {
     f <- fit_of(x, p, q); key <- paste(p, q)
@@ -122,7 +118,7 @@ run_window <- function(arm, k, r, dates, W) {
     sel[[paste0(nm, "_est")]] <- rob[nm, 1]; sel[[paste0(nm, "_robust_se")]] <- rob[nm, 2]
     sel[[paste0(nm, "_p")]] <- rob[nm, 4]
   }
-  # ---- validation (and feature rows before the test block): training parameters held fixed, filtered forward
+  # validation (and feature rows before the test block): training parameters fixed, filtered forward
   s0 <- max(0, i0 - LB + 1); s1 <- min(te) - 1
   seg <- r[(s0:s1) + 1]
   flt <- ugarchfilter(spec_of(p, q, fixed = cf), seg, n.old = i1 - s0 + 1)   # recursion start from pre-test data only
@@ -134,7 +130,7 @@ run_window <- function(arm, k, r, dates, W) {
   chk <- ugarchforecast(spec_of(p, q, fixed = cf), data = seg[1:jl], n.ahead = H)
   if (abs(ann_vol(as.numeric(sigma(chk))^2) - val_fc[length(val_fc)]) > 1e-6)
     stop("validation recursion does not match ugarchforecast")
-  # ---- test: re-estimated every day on the latest (train+validation)-length window
+  # test: re-estimate every day on the latest window of train+validation length
   L <- max(va) - i0 + 1
   start <- cf; last_cf <- cf; test_fc <- numeric(length(te)); okv <- integer(length(te)); prs <- numeric(length(te))
   for (i in seq_along(te)) {

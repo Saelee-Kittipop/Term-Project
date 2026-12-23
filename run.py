@@ -38,7 +38,7 @@ if __name__ == "__main__":
     log = lambda m: print(f"{time.strftime('%H:%M:%S')} {m}", flush=True)
     run = Run(cfg, a.root, a.run_name, inputs, exploratory=a.exploratory or a.synthetic, log=log)
     stages = STAGES if a.stages == "all" else a.stages.split(",")
-    run.stage_data()                                     # always: rebuilds panels and windows in memory
+    run.stage_data()                                     # always run: rebuilds the panel and windows in memory
     for s in stages:
         if s != "data":
             getattr(run, f"stage_{s}")()

@@ -1,6 +1,9 @@
-"""LSTM variants of [RS24]: LSTM (log returns + lagged volatility), LSTM-GARCH (+ GARCH volatility forecast) and
-LSTM-GARCH-VIX (+ VIX close); lookback 22, Min-Max scaling fitted on the training block, MSE loss, Adam, batch 64,
-100 epochs, early stopping patience 10."""
+"""The three LSTM models of [RS24].
+
+LSTM: log returns + lagged volatility. LSTM-GARCH: + GARCH forecast. LSTM-GARCH-VIX: + VIX close.
+Lookback 22, Min-Max scaling fitted on the training part, MSE loss, Adam, batch 64, 100 epochs,
+early stopping with patience 10.
+"""
 from __future__ import annotations
 
 import gc
@@ -45,7 +48,7 @@ class Net(nn.Module):
         self.lstm = nn.LSTM(n_in, units, num_layers=layers, batch_first=True, dropout=dropout if layers > 1 else 0.0)
         self.drop = nn.Dropout(dropout)
         self.out = nn.Linear(units, 1)
-        self.act = nn.Softplus()             # DEVIATION from ReLU: strictly positive volatility
+        self.act = nn.Softplus()             # softplus instead of ReLU, so the forecast is always > 0
 
     def forward(self, x):
         h, _ = self.lstm(x)
@@ -57,7 +60,7 @@ def fit_predict(Xtr, ytr, Xva, yva, Xpred_list, hp: dict, seed: int, cfg: dict) 
     torch.manual_seed(seed)
     np.random.seed(seed)
     net = Net(Xtr.shape[2], hp["layers"], hp["units"], hp["dropout"]).to(DEVICE)
-    with torch.no_grad():                    # start at the training mean of y (implementation detail, aids convergence)
+    with torch.no_grad():                    # start the output at the training mean of y (helps training converge)
         m = float(np.mean(ytr))
         net.out.bias.fill_(float(np.log(np.expm1(m))))
     opt = torch.optim.Adam(net.parameters(), lr=hp["learning_rate"])
@@ -122,8 +125,8 @@ def window_arrays(panel: pd.DataFrame, w, assets: list[str], spec: list[str], lo
 
 def tune(panel: pd.DataFrame, w, assets: list[str], cfg: dict, garch=None, storage: str | None = None,
          log=print) -> dict:
-    """Optuna TPE on the validation MSE of the first window, averaged over the tuned variants and the seeds.
-    With `storage` (SQLite file) a study cut short by a disconnect resumes with the trials already done."""
+    """Optuna TPE on the validation MSE of the first window (mean over the variants and seeds).
+    If `storage` (SQLite file) is given, a study stopped by a disconnect continues from the finished trials."""
     import optuna
     tc = cfg["lstm"]["tuning"]
     sp = tc["space"]

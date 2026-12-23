@@ -1,118 +1,120 @@
-# formal_v2 PRE-REGISTRATION
-# status FROZEN on 2026-12-23 after the author confirmed the design, before any formal run. Any later change
-# to this file is a new protocol version and must be reported as such.
-# Every choice cites its source; DEVIATION marks a departure from the source and the reason.
+# formal_v2 settings (pre-registered)
+# Frozen on 23 Dec 2026, before the first formal run. Changing anything here after that date
+# means a new protocol version, and the change has to be reported in the thesis.
+# Each setting notes where it comes from. "changed:" marks where I deviate from the source, with the reason.
 #
-# Sources
-#   [RS24] Roszyk & Slepaczuk (2024) arXiv:2407.16780 — main anchor: data, LSTM inputs, windows, tuning, GARCH
-#   [MM17] Moreira & Muir (2017) JF — volatility-managed weight, cash leg at the risk-free rate
-#   [HV18] Harvey et al. (2018) JPM — volatility targeting of a 60/40 equity-bond portfolio
-#   [AM87] Ambachtsheer (1987) FAJ; [BDS86] Brinson, Diermeier & Schlarbaum (1986) FAJ — 60/40 balanced benchmark
-#   [LdP18] Lopez de Prado (2018) — purging overlapping labels
-#   [P11] Patton (2011) — QLIKE;  [DM95] Diebold & Mariano (1995);  [HLN97];  [HLN11] Hansen, Lunde & Nason (2011) MCS
-#   [C09] Corsi (2009) HAR;  [BCN11] Busch, Christensen & Nielsen (2011) HAR-IV
-#   [S13] Sarlin (2013) Econ. Letters 119(1); [HS17] Holopainen & Sarlin (2017) Quant. Finance 17(12) 1933-63 — loss, mu = 0.8
-#   [LP13] Lo Duca & Peltonen (2013) J. Banking & Finance 37(7) 2183-95 — event = stress index above its 90th percentile
-#   [Cboe] VIX FAQ: spot VIX calculated 9:30-16:15 ET, so the daily close is 15 min after the 16:00 ETF close
-#   [JKZ10] Jaconetti, Kinniry & Zilbering (2010, Vanguard) — 5% threshold for stock/bond portfolios
-#   [L99] Leland (1999) — no-trade band, trade to band edge;  [LW08] Ledoit & Wolf (2008) — Sharpe test
-#   [K95] Kupiec (1995); [C98] Christoffersen (1998);  [A19] Akiba et al. (2019) Optuna
-# formal_v1 (5-ETF pilot) is reproducible from commit 892dcc7.
+# References used in the tags below
+#   [RS24]  Roszyk & Slepaczuk (2024), arXiv:2407.16780 - main reference (data, LSTM inputs, windows, tuning, GARCH)
+#   [MM17]  Moreira & Muir (2017), JF - volatility-managed weight, cash earns the risk-free rate
+#   [HV18]  Harvey et al. (2018), JPM - volatility targeting on a 60/40 stock-bond portfolio
+#   [AM87]  Ambachtsheer (1987), FAJ; [BDS86] Brinson, Diermeier & Schlarbaum (1986), FAJ - 60/40 benchmark
+#   [LdP18] Lopez de Prado (2018) - purging overlapping labels
+#   [P11]   Patton (2011) - QLIKE
+#   [DM95]  Diebold & Mariano (1995); [HLN97] Harvey, Leybourne & Newbold (1997); [HLN11] Hansen, Lunde & Nason (2011) - MCS
+#   [C09]   Corsi (2009) - HAR; [BCN11] Busch, Christensen & Nielsen (2011) - HAR-IV
+#   [S13]   Sarlin (2013), Econ. Letters 119(1); [HS17] Holopainen & Sarlin (2017), Quant. Finance 17(12) - loss, mu = 0.8
+#   [LP13]  Lo Duca & Peltonen (2013), JBF 37(7) - event = stress index above its 90th percentile
+#   [Cboe]  VIX FAQ - spot VIX runs 9:30-16:15 ET, so its close is 15 min after the 16:00 ETF close
+#   [JKZ10] Jaconetti, Kinniry & Zilbering (2010, Vanguard) - 5% rebalancing threshold
+#   [L99]   Leland (1999) - no-trade band, trade to the band edge
+#   [LW08]  Ledoit & Wolf (2008) - Sharpe ratio test
+#   [K95]   Kupiec (1995); [C98] Christoffersen (1998); [A19] Akiba et al. (2019) - Optuna
+# The pilot study (formal_v1, 5-ETF portfolio) can be rerun from commit 892dcc7.
 
 protocol_version: "spx-6040-v2"
 status: FROZEN
 
 data:
-  start: "2000-01-03"            # [RS24] sample start; rows before are not used
-  test_end: "2025-12-31"         # last day whose return may enter a scored target
-  files:                         # browser-downloaded, placed in MyDrive/vix_term_project/input_files
+  start: "2000-01-03"            # [RS24] sample start
+  test_end: "2025-12-31"         # last return allowed inside a scored target
+  files:                         # downloaded in the browser, stored in MyDrive/vix_term_project/input_files
     SPY: volvix_yahoo_chart_SPY.json
     IEF: volvix_yahoo_chart_IEF.json
     GSPC: volvix_yahoo_chart_GSPC.json
     VIX: VIX_History.csv
     RF: F-F_Research_Data_Factors_daily.csv     # .csv or the original _CSV.zip
-  extreme_return_flag: 0.15      # flagged in the data report, never removed
+  extreme_return_flag: 0.15      # only flagged in the data report, never dropped
 
-run_arms: [b6040]                # main run = the 60/40 portfolio only; SPY runs separately for the appendix
-                                 # (configs/appendix_spy.yaml), with the main run's hyperparameters
-arms:                            # same rules in both arms
-  b6040:                         # PORTFOLIO in the title: [HV18] 60/40 equity-bond; capital weights [AM87][BDS86]
-    weights: {SPY: 0.60, IEF: 0.40}   # DEVIATION from [HV18] risk weights (needs leverage with futures)
-  spy:                           # APPENDIX: S&P 500 ETF as in [RS24], the market VIX measures
+run_arms: [b6040]                # main run: 60/40 portfolio only
+                                 # SPY is run separately for the appendix (configs/appendix_spy.yaml)
+arms:                            # same rules for both portfolios
+  b6040:                         # 60/40 stock-bond [HV18], capital weights [AM87][BDS86]
+    weights: {SPY: 0.60, IEF: 0.40}   # changed: [HV18] uses risk weights, which need leverage (futures)
+  spy:                           # appendix: S&P 500 ETF as in [RS24]
     weights: {SPY: 1.00}
 
-target:                          # project rule: forward 5-day sample SD x sqrt(252) of the FIXED-weight reference
-  horizon: 5                     # DEVIATION from [RS24] (backward 22-day SD at t+1, overlaps the inputs)
+target:                          # Y = sample SD of the fixed-weight portfolio return over t+1..t+5, x sqrt(252)
+  horizon: 5                     # changed: [RS24] uses a backward 22-day SD at t+1, which overlaps the inputs
   ddof: 1
   annualization: 252
 
 features:                        # [RS24] Table 1
-  lookback: 22                   # [RS24] "lookback period of 22-time steps"
-  vol_window: 22                 # [RS24] 22-day rolling SD = "lagged volatility"
-  variants:                      # [RS24] the three LSTM models of the anchor, same order
+  lookback: 22                   # [RS24] lookback of 22 days
+  vol_window: 22                 # [RS24] 22-day rolling SD ("lagged volatility")
+  variants:                      # the three LSTM models of [RS24], same order
     LSTM: [log_returns, lagged_vol]
-    LSTM_GARCH: [log_returns, lagged_vol, garch_vol]             # + GARCH volatility forecast (from R)
+    LSTM_GARCH: [log_returns, lagged_vol, garch_vol]                  # + GARCH forecast (from R)
     LSTM_GARCH_VIX: [log_returns, lagged_vol, garch_vol, vix_close]   # + VIX close; VIX effect = this vs LSTM_GARCH
-  vix_lag: 0                     # 0 = VIX close of day t (as [RS24]); robustness run uses 1 (configs/robust_vix_lag1.yaml)
-  scaler: minmax                 # [RS24] Min-Max fitted on the current training segment
+  vix_lag: 0                     # 0 = VIX close of day t as in [RS24]; the robustness run uses 1
+  scaler: minmax                 # [RS24] Min-Max, fitted on the training part only
 
-splits:                          # [RS24] 3.2.2
+splits:                          # [RS24] section 3.2.2
   train: 3024                    # 12 x 252
   validation: 756                # 3 x 252
-  test: 252                      # refit every 252 observations
-  purge: 5                       # [LdP18]; = horizon. DEVIATION: [RS24] has none (its target is one day)
+  test: 252                      # refit every 252 days
+  purge: 5                       # [LdP18], equal to the horizon. changed: [RS24] has no purge (1-day target)
 
 baselines:
-  hv_window: 22                  # same window as the anchor's lagged volatility
+  hv_window: 22                  # same window as the lagged volatility input
   ewma_lambda: 0.94              # RiskMetrics
   garch: {p: [1, 2, 3, 4], q: [1, 2, 3, 4], select: aic, dist: normal,
-          refit: daily_test_rolling,   # [RS24] AIC order choice, re-estimated with the latest data each step.
-          engine: r}                   # rugarch, r/garch_formal_v2.R (evidence tables T_R0-T_R3); "python" = arch
-                                       # DEVIATION: order chosen once per window (daily choice = ~86k fits)
-  har: false                     # not in [RS24]; code kept ([C09]) but off to keep the model set to the anchor's
-  har_iv: false                  # not in [RS24]; [BCN11] + (VIX/100)^2
+          refit: daily_test_rolling,   # [RS24] order by AIC, re-estimated with the latest data every day
+          engine: r}                   # rugarch, r/garch_formal_v2.R (tables T_R0-T_R3); "python" = arch package
+                                       # changed: order chosen once per window (choosing daily = ~86k fits)
+  har: false                     # not in [RS24]; code kept ([C09]) but switched off
+  har_iv: false                  # not in [RS24]; [BCN11] with (VIX/100)^2
 
 lstm:
-  output: softplus               # DEVIATION: [RS24] ReLU; softplus keeps forecasts > 0 (QLIKE, VaR need it)
+  output: softplus               # changed: [RS24] uses ReLU; softplus keeps forecasts > 0 (needed for QLIKE and VaR)
   loss: mse                      # [RS24]
   optimizer: adam
   batch_size: 64                 # [RS24]
   max_epochs: 100                # [RS24]
   patience: 10                   # [RS24]
-  seeds: [11, 22, 33]            # [RS24] 3 executions per trial
+  seeds: [11, 22, 33]            # [RS24] 3 runs per trial
   tuning:
-    method: optuna_tpe           # DEVIATION: [RS24] random search; Optuna requested by the advisor [A19]
+    method: optuna_tpe           # changed: [RS24] uses random search; Optuna as suggested by the advisor [A19]
     trials: 50                   # [RS24]
-    arm: b6040                   # [RS24] tunes once on the first in-sample block, then holds it fixed
-    variants: all                # objective = mean validation MSE of ALL three variants x 3 seeds (450 fits);
-                                 # DEVIATION: [RS24] tuned the plain LSTM only. One shared set keeps the variants
-                                 # comparable (differences come from the inputs, not from model capacity)
-    reuse_from: null             # optional: copy the hyperparameters of another run instead of tuning
+    arm: b6040                   # [RS24] tune once on the first window, then keep the values fixed
+    variants: all                # objective = mean validation MSE over the 3 variants x 3 seeds (450 fits)
+                                 # changed: [RS24] tuned the plain LSTM only. One shared set means the variants
+                                 # differ only in their inputs, not in model size
+    reuse_from: null             # optional: take the hyperparameters of another run instead of tuning
     space: {layers: [1, 2, 3], units: [32, 64, 128], dropout: [0.0, 0.1, 0.2, 0.3],
-            learning_rate: [0.0001, 0.001, 0.01]}   # [RS24] search dimensions
+            learning_rate: [0.0001, 0.001, 0.01]}   # [RS24] search space
 
 evaluation:
   primary_loss: qlike            # [P11]
-  dm: {hac_lag: 4}               # [DM95] + [HLN97]; lag = horizon - 1
+  dm: {hac_lag: 4}               # [DM95] + [HLN97], lag = horizon - 1
   mcs: {alpha: 0.10, block: 20, reps: 1000, seed: 2026}   # [HLN11], on QLIKE
   bootstrap: {block: 20, reps: 1000, seed: 2026}
-  var_levels: [0.95, 0.99]       # 1-day Gaussian VaR, [K95] + [C98]
+  var_levels: [0.95, 0.99]       # 1-day normal VaR, [K95] + [C98]
   alerts:
-    tau_quantile: 0.90           # [LP13] 90th percentile; ADAPTED: training-window percentile, not full sample (no look-ahead)
+    tau_quantile: 0.90           # [LP13] 90th percentile; adapted: taken from the training window, not the full sample
     tau_sensitivity: [0.80, 0.95]
-    mu: 0.8                      # [HS17] benchmark preference
+    mu: 0.8                      # [HS17]
     mu_sensitivity: [0.5]
 
 portfolio:
-  sigma_target: train_window_vol # ann. SD of reference returns in the window's training segment ([MM17], past data only)
-  max_weight: 1.0                # w = min(1, sigma_target / yhat): no leverage
+  sigma_target: train_window_vol # annualized SD of the reference return in the training part ([MM17], past data only)
+  max_weight: 1.0                # w = min(1, sigma_target / yhat), no leverage
   cash: rf                       # [MM17]
-  primary_metric: sharpe         # fixed before the run: Sharpe vs buy-and-hold, Ledoit-Wolf HAC test [MM17][LW08];
-                                 # MaxDD, CAGR, turnover and total cost are always reported as secondary
-  band: 0.05                     # [L99] daily monitoring, trade only outside the band; size from [JKZ10]
+  primary_metric: sharpe         # set before the run: Sharpe vs buy-and-hold, Ledoit-Wolf HAC test [MM17][LW08]
+                                 # MaxDD, CAGR, turnover and total cost are reported as secondary
+  band: 0.05                     # [L99] check daily, trade only outside the band; size from [JKZ10]
   trade_to: band_edge            # [L99]
   signal_delay: 1                # forecast after close t, trade at close t+1
   cost_bps: 15                   # Thai broker commission + 7% VAT (+ spread, SEC fee)
   cost_sensitivity: [5, 10, 20, 30]
   band_sensitivity: [0.0, 0.10, 0.20]
-  monitor_sensitivity: [5]       # [JKZ10] monitor periodically: check the band every 5 trading days (= horizon of Y)
+  monitor_sensitivity: [5]       # [JKZ10] periodic check: every 5 trading days (= horizon of Y)

@@ -1,4 +1,5 @@
-"""Checks on the parts that decide validity: target, windows/purge, scaler fit, alert loss, backtest timing."""
+"""Tests for the parts that matter most for valid results: target, windows and purge, scaler,
+alert loss and backtest timing."""
 import sys
 from pathlib import Path
 

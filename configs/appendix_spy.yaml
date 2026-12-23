@@ -1,5 +1,5 @@
-# Appendix only: the same design on SPY alone (the S&P 500 series of the anchor paper, the market VIX measures).
-# SPY gets its own Optuna study on its own first window (study 2), with the same search space and budget.
+# Appendix only: the same design on SPY alone (the S&P 500 series used in [RS24]).
+# SPY gets its own Optuna study on its first window, with the same search space and number of trials.
 #   python run.py --inputs $INPUTS --root $ROOT --run-name formal_v2_spy --override configs/appendix_spy.yaml
 run_arms: [spy]
 lstm:

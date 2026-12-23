@@ -1,4 +1,4 @@
-"""Thesis figures (English labels; Thai captions live in the thesis). Same time axis within each figure."""
+"""Figures for the thesis. Labels are in English; the Thai captions are written in the thesis."""
 from __future__ import annotations
 
 import matplotlib

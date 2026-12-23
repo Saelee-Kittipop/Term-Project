@@ -1,4 +1,4 @@
-"""Three evaluation layers: forecast accuracy, risk & early warning, economic value."""
+"""Evaluation in three layers: forecast accuracy, risk and early warning, portfolio value."""
 from __future__ import annotations
 
 import numpy as np
@@ -8,7 +8,7 @@ from scipy import stats
 EPS = 1e-8
 
 
-# ============================================================ layer 1: forecast accuracy
+# --- layer 1: forecast accuracy ---
 def losses(y, f) -> dict[str, np.ndarray]:
     y, f = np.asarray(y, float), np.maximum(np.asarray(f, float), EPS)
     v, vh = y ** 2, f ** 2
@@ -30,7 +30,8 @@ def metrics_table(y, F: pd.DataFrame) -> pd.DataFrame:
 
 
 def diebold_mariano(l1, l2, h: int = 5, hac_lag: int = 4) -> dict:
-    """d = l1 - l2 (negative -> model 1 better). Newey-West variance, HLN correction, t(n-1) [DM95][HLN97]."""
+    """DM test on d = l1 - l2 (negative means model 1 is better). Newey-West variance, HLN correction,
+    t(n-1) distribution [DM95][HLN97]."""
     d = np.asarray(l1, float) - np.asarray(l2, float)
     n = len(d)
     dc = d - d.mean()
@@ -94,7 +95,7 @@ def model_confidence_set(L: pd.DataFrame, alpha=0.10, block=20, reps=1000, seed=
     return res
 
 
-# ============================================================ layer 2: VaR and early warning
+# --- layer 2: VaR and early warning ---
 def kupiec(viol, p) -> dict:
     x = np.asarray(viol, bool)
     n, k = len(x), int(x.sum())
@@ -144,7 +145,7 @@ def sarlin_loss(h, a, mu: float) -> float:
 
 
 def select_cutoff(f_val, h_val, mu: float) -> dict:
-    """Cutoff c minimizing the Sarlin loss on validation; alert iff forecast > c; ties -> highest c."""
+    """Pick the cutoff c with the lowest Sarlin loss on validation. Alert when forecast > c; on ties keep the highest c."""
     f_val, h_val = np.asarray(f_val, float), np.asarray(h_val, bool)
     u = np.unique(f_val)
     cands = np.concatenate([[np.nextafter(u[0], -np.inf)], u])
@@ -175,7 +176,7 @@ def alert_metrics(h, a, score, mu: float | None = None) -> dict:
     return out
 
 
-# ============================================================ layer 3: economic value
+# --- layer 3: economic value ---
 def backtest(dates, r_ref, rf, yhat, sigma_target, band, cost_bps, max_w=1.0, assets_r=None, weights=None,
              monitor_every: int = 1):
     """Volatility targeting [MM17][HV18]. Target w* = min(max_w, sigma_target/yhat) is computed after close t and

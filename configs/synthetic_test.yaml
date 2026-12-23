@@ -1,4 +1,4 @@
-# Small settings for the pipeline check on synthetic data only (never used for results).
+# Small settings to test the pipeline on synthetic data (not used for any result).
 data: {start: "2000-01-03", test_end: "2009-12-31"}
 splits: {train: 400, validation: 150, test: 100, purge: 5}
 baselines: {garch: {p: [1, 2], q: [1, 2]}}

@@ -1,7 +1,8 @@
-"""formal_v2 pipeline: data -> diagnostics -> GARCH in R -> tuning -> rolling forecasts -> evaluation -> backtest -> figures.
+"""formal_v2 pipeline.
 
-Every stage writes to <root>/runs/<run>/ and skips work already on disk, so a Colab disconnect only loses the
-window in progress.
+Stages: data, diagnostics, GARCH in R, tuning, rolling forecasts, evaluation, backtest, figures.
+Each stage saves to <root>/runs/<run>/ and skips work that is already saved, so if Colab disconnects
+only the window in progress is lost.
 """
 from __future__ import annotations
 
@@ -63,7 +64,7 @@ class Run:
         self.base_models, self.dl_models, self.models, self.vix_pairs, self.dl_pairs = model_lists(cfg)
         self.garch_engine = cfg["baselines"]["garch"].get("engine", "python")
 
-    # ------------------------------------------------------------------ stage: data
+    # --- stage: data ---
     def stage_data(self):
         cfg = self.cfg
         man = {"label": self.label, "protocol_version": cfg["protocol_version"], "status": cfg.get("status"),
@@ -121,7 +122,7 @@ class Run:
                                 self.cfg["features"]["lookback"]]}
                      ).to_csv(d / "r_settings.csv", index=False)
 
-    # ------------------------------------------------------------------ stage: GARCH in R (rugarch)
+    # --- stage: GARCH in R (rugarch) ---
     def stage_garch_r(self):
         if self.garch_engine != "r":
             self.log("[garch_r] engine is python; skipped")
@@ -176,7 +177,7 @@ class Run:
         out[g["row"].to_numpy()] = g["garch_feat"].to_numpy()
         return out
 
-    # ------------------------------------------------------------------ stage: diagnostics (training block of window 0)
+    # --- stage: diagnostics (training block of window 0) ---
     def stage_diagnostics(self):
         from arch.unitroot import ADF, KPSS, PhillipsPerron, ZivotAndrews
         from scipy import stats
@@ -207,7 +208,7 @@ class Run:
         _json(self.dir / "diagnostics" / "pre_garch.json", out)
         return out
 
-    # ------------------------------------------------------------------ stage: tuning (once, first window of the tuning arm)
+    # --- stage: tuning (once, first window of the tuning arm) ---
     def stage_tune(self):
         f = self.dir / "tuning" / "optuna.json"
         if f.exists():
@@ -241,7 +242,7 @@ class Run:
         self.log(f"[tune] best {self.hp} val_mse={res['best_value']:.6g} ({res['seconds']/60:.1f} min)")
         return self.hp
 
-    # ------------------------------------------------------------------ stage: rolling forecasts
+    # --- stage: rolling forecasts ---
     def stage_forecast(self):
         cfg = self.cfg
         L, ann = cfg["features"]["lookback"], cfg["target"]["annualization"]
@@ -297,7 +298,7 @@ class Run:
                 raise SystemExit(f"{arm}: {int(fc['GARCH'].isna().sum())} forecasts have no R GARCH value")
         return fc
 
-    # ------------------------------------------------------------------ stage: evaluation (layers 1 and 2)
+    # --- stage: evaluation (layers 1 and 2) ---
     def stage_evaluate(self):
         cfg, ev = self.cfg, self.cfg["evaluation"]
         res_dir = self.dir / "results"
@@ -370,7 +371,7 @@ class Run:
         self.log(f"[eval] {json.dumps(summary, default=str)[:600]}")
         return summary
 
-    # ------------------------------------------------------------------ stage: backtest (layer 3)
+    # --- stage: backtest (layer 3) ---
     def stage_backtest(self):
         cfg, pc = self.cfg, self.cfg["portfolio"]
         ann = cfg["target"]["annualization"]
@@ -433,7 +434,7 @@ class Run:
         pd.DataFrame(sens_rows).to_csv(res_dir / "T9_backtest_sensitivity.csv", index=False)
         self.log("[backtest] done")
 
-    # ------------------------------------------------------------------ stage: figures
+    # --- stage: figures ---
     def stage_figures(self):
         from .figures import make_all
         make_all(self)
