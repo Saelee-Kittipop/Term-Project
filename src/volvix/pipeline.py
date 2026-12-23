@@ -79,7 +79,8 @@ class Run:
         man["torch"], man["cuda"] = torch.__version__, torch.cuda.is_available()
         missing = [k for k, v in man["inputs"].items() if not v["exists"] and k != "GSPC"]
         if missing:
-            raise SystemExit(f"Missing input files: {missing} in {self.inputs}")
+            raise SystemExit(f"Missing input files: {missing} in {self.inputs}"
+                             + (" (--inputs is empty: on Colab run the first cell, Drive mount, first)" if str(self.inputs) in ("", ".") else ""))
         _json(self.dir / "manifest.json", man)
         (self.dir / "config_used.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
         reports = {}
