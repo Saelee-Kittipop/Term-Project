@@ -1,0 +1,5 @@
+# Control for the exploratory decay run: identical to formal_v2.yaml (no sample weights), rerun on the
+# same CPU machine as the decay run, so the decay-vs-control difference comes from the weighting only
+# and not from GPU vs CPU arithmetic. Hyperparameters and GARCH output are reused from the main run.
+lstm:
+  tuning: {reuse_from: formal_v2}
