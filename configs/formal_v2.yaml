@@ -1,5 +1,5 @@
 # formal_v2 settings (pre-registered)
-# Frozen on 23 Dec 2026, before the first formal run. Changing anything here after that date
+# Frozen before the first formal run. Changing anything here after that
 # means a new protocol version, and the change has to be reported in the thesis.
 # Each setting notes where it comes from. "changed:" marks where I deviate from the source, with the reason.
 #
