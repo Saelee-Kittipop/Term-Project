@@ -1,0 +1,8 @@
+# Exploratory run (added after the main results, not pre-specified): linear time-decay sample
+# weights in the LSTM training loss [LdP18, ch. 4], as suggested by the advisor. The oldest
+# training day gets weight 0.5 and the newest 1 (rescaled to mean 1). Validation loss and early
+# stopping stay unweighted. Everything else is the same as formal_v2.yaml.
+# Run with --override and its own --run-name; GARCH output is reused from the main run.
+lstm:
+  decay_oldest_weight: 0.5
+  tuning: {reuse_from: formal_v2}   # keep the main run's hyperparameters, so only the weighting changes

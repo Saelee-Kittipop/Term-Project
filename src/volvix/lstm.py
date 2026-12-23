@@ -3,6 +3,7 @@
 LSTM: log returns + lagged volatility. LSTM-GARCH: + GARCH forecast. LSTM-GARCH-VIX: + VIX close.
 Lookback 22, Min-Max scaling fitted on the training part, MSE loss, Adam, batch 64, 100 epochs,
 early stopping with patience 10.
+Optional (exploratory run only): linear time-decay sample weights in the training loss [LdP18, ch. 4].
 """
 from __future__ import annotations
 
@@ -55,6 +56,13 @@ class Net(nn.Module):
         return self.act(self.out(self.drop(h[:, -1, :]))).squeeze(-1)
 
 
+def decay_weights(n: int, c: float) -> np.ndarray:
+    """Linear time-decay weights [LdP18, ch. 4]: oldest training sample c, newest 1, rescaled to mean 1
+    so the loss scale (and so the tuned learning rate) stays comparable with the unweighted MSE."""
+    w = np.linspace(c, 1.0, n) if n > 1 else np.ones(1)
+    return (w / w.mean()).astype(np.float32)
+
+
 def fit_predict(Xtr, ytr, Xva, yva, Xpred_list, hp: dict, seed: int, cfg: dict) -> tuple[list[np.ndarray], dict]:
     c = cfg["lstm"]
     torch.manual_seed(seed)
@@ -67,6 +75,8 @@ def fit_predict(Xtr, ytr, Xva, yva, Xpred_list, hp: dict, seed: int, cfg: dict) 
     lossf = nn.MSELoss()
     tX, ty = torch.tensor(Xtr, device=DEVICE), torch.tensor(ytr, dtype=torch.float32, device=DEVICE)
     vX, vy = torch.tensor(Xva, device=DEVICE), torch.tensor(yva, dtype=torch.float32, device=DEVICE)
+    decay = c.get("decay_oldest_weight")    # None in the main run: unweighted MSE, code path unchanged
+    tw = torch.tensor(decay_weights(len(ytr), decay), device=DEVICE) if decay is not None else None
     g = torch.Generator(device="cpu").manual_seed(seed)
     best, best_state, wait, ep_run = np.inf, None, 0, 0
     for ep in range(c["max_epochs"]):
@@ -75,7 +85,10 @@ def fit_predict(Xtr, ytr, Xva, yva, Xpred_list, hp: dict, seed: int, cfg: dict) 
         for i in range(0, len(tX), c["batch_size"]):
             b = perm[i:i + c["batch_size"]]
             opt.zero_grad()
-            loss = lossf(net(tX[b]), ty[b])
+            if tw is None:
+                loss = lossf(net(tX[b]), ty[b])
+            else:                            # weighted MSE on the training batch; validation stays unweighted
+                loss = (tw[b] * (net(tX[b]) - ty[b]) ** 2).mean()
             loss.backward()
             opt.step()
         net.eval()
@@ -96,7 +109,7 @@ def fit_predict(Xtr, ytr, Xva, yva, Xpred_list, hp: dict, seed: int, cfg: dict) 
         for X in Xpred_list:
             outs.append(net(torch.tensor(X, device=DEVICE)).cpu().numpy().astype(float))
     info = {"val_mse": best, "epochs": ep_run}
-    del net, opt, tX, ty, vX, vy
+    del net, opt, tX, ty, vX, vy, tw
     gc.collect()
     if DEVICE.type == "cuda":
         torch.cuda.empty_cache()

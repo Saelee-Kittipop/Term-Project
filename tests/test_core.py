@@ -111,3 +111,18 @@ def test_backtest_periodic_monitoring():
     changes = np.flatnonzero(np.abs(np.diff(w)) > 1e-12) + 1
     first = np.flatnonzero(w > 0)[0]
     assert all((c - first) % 5 == 0 for c in changes)    # trades only on monitoring days
+
+
+def test_decay_weights_linear_mean_one():
+    from volvix.lstm import decay_weights
+    w = decay_weights(5, 0.5)
+    assert np.isclose(w.mean(), 1.0) and np.all(np.diff(w) > 0)
+    assert np.isclose(w[0] / w[-1], 0.5)
+
+
+def test_no_decay_matches_main_config():
+    cfg = load_config(ROOT / "configs" / "formal_v2.yaml")
+    assert cfg["lstm"].get("decay_oldest_weight") is None             # main run: unweighted MSE
+    cfg2 = load_config(ROOT / "configs" / "formal_v2.yaml", ROOT / "configs" / "explore_decay.yaml")
+    assert cfg2["lstm"]["decay_oldest_weight"] == 0.5 and cfg2["lstm"]["tuning"]["reuse_from"] == "formal_v2"
+    assert cfg2["lstm"]["seeds"] == cfg["lstm"]["seeds"]
