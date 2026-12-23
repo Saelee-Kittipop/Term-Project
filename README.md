@@ -2,7 +2,7 @@
 
 **การพยากรณ์ความผันผวนของพอร์ตการลงทุนและการแจ้งเตือนช่วงความเสี่ยงสูงด้วย LSTM ภายใต้สภาวะตลาดที่เปลี่ยนแปลง**
 
-Repo นี้เก็บโค้ดที่ใช้รันการทดลองของวิทยานิพนธ์ (formal_v2) ผลในเล่มมาจากโค้ดรุ่น `72a8a62` (tag `formal_v2-run`)
+Repo นี้เก็บโค้ดที่ใช้รันการทดลองของวิทยานิพนธ์ (formal_v2) ผลในเล่มมาจากโค้ดรุ่น `72a8a62`
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Saelee-Kittipop/Term-Project/blob/main/notebooks/colab_formal_v2.ipynb)
 
